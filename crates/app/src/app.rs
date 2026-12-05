@@ -791,7 +791,9 @@ impl McApp {
             && dropped
                 .iter()
                 .all(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("jar")));
-        if views::skins::all_png(&dropped) {
+        if self.screen == Screen::Skins && views::skins::skin_drop(&dropped) {
+            self.import_skin_files(dropped);
+        } else if views::skins::all_png(&dropped) {
             self.screen = Screen::Skins;
             self.import_skin_files(dropped);
         } else if all_jars && self.screen == Screen::Mods && self.mods_ui.target.is_some() {

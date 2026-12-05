@@ -1,152 +1,425 @@
 # mclaunch
 
-**An offline-first Minecraft: Java Edition launcher written in Rust.**
-One portable executable, no sign-in, no telemetry, and a clean, themeable interface.
+An offline-first Minecraft: Java Edition launcher written in Rust. One portable
+executable, no sign-in, no telemetry. It plays every version from `rd-132211`
+to the newest snapshot, installs mod loaders and shaders, and runs local
+servers.
 
-Author: **Karteek Vallabhaneni**
+> **Offline mode is for people who own Minecraft: Java Edition.** mclaunch
+> only downloads game files from Mojang's official servers (or uses your local
+> copy) and never redistributes Mojang or OptiFine binaries.
 
-![version](https://img.shields.io/badge/version-1.1.2-5DBB63) ![rust](https://img.shields.io/badge/rust-1.87%2B-orange) ![platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
+## Quick start
 
-> **Offline mode is for people who own Minecraft: Java Edition.** mclaunch only
-> downloads game files from Mojang's official servers and never redistributes
-> Mojang or OptiFine binaries.
+1. Put `mclaunch.exe` (or `mclaunch` on Linux/macOS) in an empty folder. That
+   folder holds everything; move it anywhere, e.g. a USB stick.
+2. Java is installed for you: the first time a version needs it, mclaunch
+   downloads the right Eclipse Temurin build (or use **Java → Install Java**).
+   You can still drop your own archives into `java/` (see below).
+3. Start it, pick a username (3–16 letters, digits or `_`), create an instance
+   and press **PLAY** (or Enter).
 
----
+The first download of a version needs the network once. After that, the
+version list, game files, loaders and installers are cached, and the game
+launches offline after a SHA-256 integrity check.
 
-## ✨ What it can do
+## Java: one-click Temurin, or drop zips into `java/`
 
-### 🎮 Play any version
-- Plays everything from `rd-132211` to the newest snapshot.
-- Instances: each has its own game folder, memory, Java and arguments.
-- Files are checked with SHA-256 before launch: **Verify** finds broken files and **Repair** re-downloads only those.
-- After the first download, the game launches fully offline.
-- Quick-join a server or a LAN game straight from the Play screen.
+**One click:** the **Java** tab has **Install Java (Eclipse Temurin)** buttons
+for Java 8, 17, 21 and 25, plus a list of every version Adoptium offers. The
+build matching this computer (Windows/macOS/Linux, x64/arm64) is fetched from
+the Adoptium API, checked against its size and SHA-256, and saved as
+`java/temurin-<major>-<arch>.zip` (`.tar.gz` on Linux/macOS). It is then
+extracted and detected like any other archive. Clicking again updates to the
+newest build of that version. On Windows on ARM and Apple Silicon, versions
+without a native build (Java 8) use the x64 build through emulation.
 
-### ☕ One-click Java (Eclipse Temurin)
-- Installs the right Java for your computer (Windows / macOS / Linux, x64 / ARM) from Adoptium with one click.
-- **Automatic mode:** press Play and the Java that version needs (8, 17, 21 or 25) is downloaded and set up for you.
-- Every download is SHA-256 checked. You can also drop your own JDK archives into `java/`.
+**Automatic:** with **Install the Java a version needs automatically when I
+press Play** (on by default), pressing Play on a version whose Java is missing
+installs it first (Java 16 → Temurin 17). The Play screen also shows an
+**Install Java N** button next to "Java N missing". Nothing is downloaded in
+offline mode.
 
-### 🔎 Browse and install content
-All from **Modrinth** or **CurseForge**, or imported from your computer:
+**Manual:** download JDK or JRE archives (for
+example from [Adoptium](https://adoptium.net/temurin/releases/)) and drop them
+into `java/`, e.g. `java/8.zip`, `java/17.zip`, `java/21.zip`, `java/25.zip`.
+`.zip`, `.tar.gz` and `.tgz` all work, and the file names don't matter.
 
-| Content | Where it goes |
-|---|---|
-| Mods | the instance's `mods/` (required dependencies are installed too) |
-| Resource packs | `resourcepacks/` (`texturepacks/` before 1.6) |
-| Data packs | the `datapacks/` folder of a world, in an instance or on a server |
-| Shader packs | `shaderpacks/` (installs Iris/Oculus support in one click) |
-| Modpacks | a new instance (`.mrpack`, CurseForge, MultiMC/Prism, plain zips) |
-| Plugins | the `plugins/` folder of a Paper, Purpur, Folia or Spigot server |
+- Each archive is hashed (SHA-256) and extracted once into
+  `java/.extracted/<hash>/`. Replacing an archive re-extracts it.
+- The real version is detected by running `java -XshowSettings:properties
+  -version`.
+- The **Java** tab lists every runtime (archive, version, vendor, path,
+  SHA-256). Press **Rescan** after adding archives, or just drop the archive
+  onto the window.
 
-- Popular Modrinth results show before you search, and **Versions…** lets you pick an exact version.
-- Results are filtered to your instance's Minecraft version and loader.
-- Mod tools: turn mods on or off, check for updates, and keep a **global mod list** that is added to every compatible instance.
+Each Minecraft version declares the Java it needs (`javaVersion` in its JSON).
+For JSONs without it, mclaunch falls back to: ≤1.16.5 → 8, 1.17 → 16,
+1.18–1.20.4 → 17, 1.20.5+ → 21. Current releases (26.x) ask for Java 25. If
+nothing matches (and automatic install is off or you are offline) you get a
+message like *"Minecraft 1.21 needs Java 21 — install it from the Java tab
+(one click) or drop a JDK 21 zip into java/"*. You can force a Java major version or a custom
+`java` path per instance (**Edit → Java**). Java from `JAVA_HOME`/`PATH` can
+also be used (Java tab checkbox).
 
-### 👤 3D skin editor
-- Paint directly on a rotating 3D player model (no flat texture editing).
-- Pencil, eraser, fill, colour picker, darken/lighten, mirror painting, brush sizes, and undo/redo.
-- Works on both layers (base and overlay). You can hide body parts or pull them apart to reach hidden sides.
-- Supports **64×64** (classic and slim arms) and **legacy 64×32**, converting between them the way Minecraft does.
-- **Play with your skin:** choose a skin on the Play screen, and mclaunch applies it in game with a resource pack. The arms are adjusted automatically to the model the game uses.
-
-### 🔧 Mod loaders and shaders
-- Fabric, Quilt, Forge (including legacy versions), NeoForge, and OptiFine (you import the jar yourself).
-- **Enable shaders** installs Iris + Sodium or Oculus + Embeddium for the exact version, and checks that your GPU and OpenGL can run them.
-
-### 🖥 Servers and LAN
-- Create local servers: Vanilla, Paper, Purpur, Folia, Spigot, Fabric, Forge and NeoForge.
-- Each server has a live console, a `server.properties` editor, and a RAM setting.
-- LAN games on your network are found automatically.
-
-### 🛡 Your data is safe
-- Every write goes through one safety guard: worlds, mods, configs, screenshots and packs are never overwritten.
-- Removing something moves it to the **recycle bin**.
-- Deleting an instance or server requires typing its name.
-
----
-
-## 🚫 What it can't do (known issues)
-
-- **macOS: older Minecraft versions don't work properly or don't launch at all.** Newer versions run, but old releases (especially those using LWJGL 2) are unreliable on macOS.
-- macOS builds are **not signed**: right-click → **Open** the first time, or run `xattr -d com.apple.quarantine mclaunch`.
-- **Your custom skin is only visible to you.** Offline accounts have no skin server, so other players see a default skin.
-- **CurseForge search needs a free API key** (Settings → Network). Without one, you can only install by project ID.
-- Some CurseForge authors block downloads from third-party apps. Those files must be downloaded in a browser and imported.
-- No Microsoft account login: offline profiles only.
-- OptiFine must be downloaded by you (its licence forbids redistribution), and its patching hasn't been tested on every release.
-- Spigot's BuildTools needs `git` on Linux/macOS.
-- The interface is English only for now.
-
----
-
-## 🚀 Quick start
-
-1. Put `mclaunch.exe` (or `mclaunch` on Linux/macOS) in an empty folder. That folder holds everything, so it works from a USB stick too.
-2. Start it, pick a username (3–16 letters, digits or `_`), and create an instance.
-3. Press **PLAY** (or Enter). Java is installed automatically if it's missing.
-
----
-
-## 📁 Folder layout
+## Folder layout
 
 ```
 mclaunch.exe
-config.toml          settings
-java/                Java runtimes (Temurin installs land here)
-versions/ libraries/ assets/   shared game files
-instances/<name>/    one game folder per instance
-skins/               your skins (standard PNGs)
-servers/<name>/      local servers
-loaders/             cached installers, mods, packs and modpacks
-logs/                launcher and game logs
+config.toml            settings (theme, threads, offline mode, profiles, …)
+java/                  your JDK archives; java/.extracted/ is launcher-managed
+versions/<id>/         version JSONs and client jars
+libraries/  assets/    shared game files
+instances/<name>/      one game directory per instance
+  saves/ mods/ resourcepacks/ shaderpacks/ config/ screenshots/
+loaders/               cached loader installers, version lists, mods and modpack files
+global-mods/           global mod list (global.json) and imported global jars
+servers/<name>/        local servers
+integrity/<id>.sha256  SHA-256 manifest per installed version
+logs/                  launcher logs and exported game logs
 ```
 
----
+## Your data is never touched
 
-## 🛠 Building from source
+Every delete, overwrite and move goes through one guard (`SafePath`). It
+refuses to modify anything inside `saves/`, `mods/`, `world*/`,
+`shaderpacks/`, `resourcepacks/`, `config/`, `screenshots/` (and `plugins/`)
+of any instance or server. The launcher may only **add** new files there
+(shader mods, imported packs), never replace existing ones. The two
+exceptions are actions you take on the Mods tab: disabling a mod renames it
+(`x.jar` → `x.jar.disabled`, never over another file), and removing or
+updating one moves the old file to the recycle bin. Repair and
+updates only rewrite game files. Deleting an instance or server requires
+typing its name and moves the folder to the recycle bin.
 
-Requires Rust 1.87+.
+## Integrity: Verify and Repair
+
+Downloads are checked against Mojang's SHA-1 and size. After an install,
+mclaunch records a SHA-256 of every file in `integrity/<id>.sha256`.
+
+- **Verify** re-hashes everything and reports OK / missing / corrupt.
+- **Repair** re-downloads only the missing or corrupt files, then re-verifies
+  with SHA-256.
+- In **offline mode** (Settings) the network is never used. A version
+  launches if its SHA-256 check passes.
+
+## Mod loaders
+
+The **Loaders** tab shows which loaders exist for a Minecraft version and
+installs them into a new instance (or the selected one):
+
+| Loader | How |
+|---|---|
+| Fabric, Quilt | meta API profile (`inheritsFrom` vanilla) |
+| Forge 1.12.2+, NeoForge | official installer, run headless (`--installClient`) |
+| Forge ≤ 1.12.1 | version JSON and universal jar from the installer |
+| OptiFine | you import the jar (its licence forbids redistribution) |
+
+Installers and version lists are cached in `loaders/`, so reinstalling works
+offline. Forge is funded by ads on its download page; please consider
+[supporting it](https://www.patreon.com/LexManos/).
+
+## Shaders
+
+1. Make an instance with a loader: Fabric or Quilt (Iris + Sodium), NeoForge
+   (Iris + Sodium, or Oculus + Embeddium), Forge (Oculus + Embeddium).
+2. On the Play screen press **Enable shaders**. The matching mods for that
+   exact Minecraft version come from Modrinth (cached), and the heap is raised
+   to at least 4 GB with G1GC flags.
+3. Drop shader pack `.zip` files onto the window, or use **+ Shader pack…**.
+   They go into the instance's `shaderpacks/`.
+4. In game: Options → Video Settings → Shader Packs (Iris: press `O`). The
+   first pack is preselected only if the shader config doesn't exist yet.
+
+For **vanilla**: download OptiFine for your version from optifine.net, then
+use **Import OptiFine jar…** (or drop it on the window) and install it from
+the Loaders tab. Shaders need OpenGL 3.2+. The Play screen shows your GPU and
+OpenGL version and warns if it's too old.
+
+## Mods
+
+The **Mods** tab manages the mods of one instance, or the **global** mod
+list. Pick the target at the top.
+
+- Searching is on **Browse → Mods** (the Mods tab's **Find mods** button
+  opens it). It searches Modrinth, or CurseForge with an API key. **Install**
+  picks the newest release for the instance's Minecraft version and loader
+  and adds its required dependencies. Without a CurseForge key you can
+  still install by **Project ID** (shown on the mod's CurseForge page);
+  the website's dependency list is used.
+- **Versions…** (on a search result, or next to a CurseForge Project ID)
+  picks an exact version. Choose the Minecraft version first, then one of
+  the loaders that version of the mod supports. The newest release for that
+  combination is preselected, and older versions and betas are in the list.
+  Dependencies are resolved for the same Minecraft version and loader. If
+  the mod is already installed, the chosen version replaces it and the old
+  jar goes to the recycle bin. You are warned when the choice doesn't match
+  the instance. CurseForge lists the newest 500 files of a project.
+- **Import from computer…** (or dropping `.jar` files on the Mods screen)
+  adds jars after checking they contain mod metadata.
+- **Installed** lists every jar with its name and version (read from the
+  jar). The switch disables a mod by renaming it to `.jar.disabled`, and 🗑
+  moves it to the recycle bin after asking. **Check for updates** looks up
+  each jar on Modrinth by checksum. This works for jars from anywhere that
+  are also published there. Updating puts the old file in the recycle bin.
+- **Global mods** are added to every instance with a mod loader when it
+  launches (switch off per instance with **Use global mods**). Modrinth and
+  CurseForge entries get the right build for each instance's Minecraft
+  version and loader. Imported jars (kept in `global-mods/`) are only added
+  where their loader and Minecraft version fit. Switching a global mod off
+  or removing it disables its copies (`.disabled`) at the next launch;
+  nothing is deleted. **Apply to instances now** does this immediately.
+- What the launcher installed is recorded in
+  `instances/<name>/mclaunch-mods.json`, along with source, project and
+  version.
+
+## Modpacks
+
+The **Modpacks** tab (or **Instances → Import modpack…**, or dropping the
+file onto the window) installs a modpack into a **new** instance:
+
+| Format | Detected by |
+|---|---|
+| Modrinth `.mrpack` | `modrinth.index.json` |
+| CurseForge `.zip` | `manifest.json` (`minecraftModpack`) |
+| MultiMC / Prism export | `mmc-pack.json` + `.minecraft/` |
+| Any zip of a game folder | `mods/`, `config/`, … (optionally inside `.minecraft/` or one wrapper folder) |
+
+- The Minecraft version and loader (Fabric, Quilt, Forge, NeoForge) come
+  from the pack. For plain zips they are read from the bundled mods
+  (`fabric.mod.json`, `quilt.mod.json`, `mods.toml`, `neoforge.mods.toml`,
+  `mcmod.info`), and you can correct them before installing. Required mods
+  that a plain zip is missing (e.g. Fabric API) are fetched from Modrinth.
+- Files are downloaded 8 at a time, with retries and resume. Each one is
+  checked against its size and SHA-1 (and SHA-512 for Modrinth). They are
+  cached in `loaders/modpacks/`, so a reinstall works offline. **Cancel**
+  stops the install and keeps what was downloaded.
+- Overrides (configs, bundled mods, resource packs…) are copied first and
+  `client-overrides` win over `overrides`. Paths that would escape the
+  instance folder are skipped.
+- `.mrpack` downloads are limited to the hosts the format allows
+  (cdn.modrinth.com, github.com, raw.githubusercontent.com, gitlab.com).
+- **CurseForge** works without an API key: the public website gives each
+  file's name and size, and the download is size-checked. With a key
+  (Settings → Network, from [console.curseforge.com](https://console.curseforge.com/)),
+  files are SHA-1 checked and sorted by category. Mods whose authors block
+  third-party downloads are listed instead of downloaded.
+- Files that can't be downloaded are listed with a link to their page.
+  Download them in your browser, then press **Look in Downloads** (or
+  **Choose folder…**). The launcher adds the files whose names and checksums
+  match. The list is also saved in the instance as `modpack.json`.
+- The new instance gets at least 4 GB of memory (6 GB for packs with more
+  than 150 mods). If anything fails, the half-built folder goes to the
+  recycle bin; existing instances are never touched.
+
+## Browse: resource packs, data packs, shader packs, modpacks, plugins
+
+The **Browse** tab finds and installs mods (see Mods above) and content from **Modrinth** or
+**CurseForge**, or adds files from your computer (**Import from computer…**).
+Nothing comes from anywhere else.
+
+| Kind | Installs into | Fits by |
+|---|---|---|
+| Resource packs | the instance's `resourcepacks/` (`texturepacks/` before 1.6) | Minecraft version |
+| Data packs | `saves/<world>/datapacks/` of an instance world, or a server's world | Minecraft version, data pack files only |
+| Shader packs | the instance's `shaderpacks/` | Minecraft version, Iris/OptiFine packs |
+| Modpacks | a **new** instance (the Modpacks install flow) | — |
+| Plugins | a Paper, Purpur, Folia or Spigot server's `plugins/` | Minecraft version and server software (Paper runs Spigot/Bukkit plugins; Folia only Folia ones) |
+
+- With **Only show what fits** ticked, search results and the version that
+  **Install** picks match the target. **Versions…** lists every version.
+- Popular Modrinth results show as soon as you open a kind. CurseForge search
+  needs an API key (Settings → Network); without one, install by **project
+  ID** (shown on the project's CurseForge page).
+- Files are checked (SHA-1 and size) and cached in `loaders/content/`.
+  Imported files are checked too (a resource pack needs `pack.mcmeta`, a
+  data pack also `data/`, a shader pack `shaders/`, a plugin `plugin.yml`).
+- The **Installed** list shows what is in the target folder. 🗑 moves a file
+  to the recycle bin. Files are only ever added, never replaced.
+- Shader packs need Iris/Oculus or OptiFine. On a modded instance without
+  them, **Install shader support** adds Iris + Sodium (or Oculus + Embeddium)
+  from Modrinth.
+
+## Skins: 3D skin editor
+
+The **Skins** tab is a 3D editor: you paint directly on the player model.
+
+- **Rotate** by dragging empty space (or right/middle-drag), **zoom** with
+  the scroll wheel, or jump to Front / Side / Back.
+- **Tools:** pencil, eraser (overlay only, since the base layer is always
+  solid in game), fill (same-coloured area of one face), colour picker (also
+  Alt+click), darken and lighten. Brush sizes 1×1, 3×3, 5×5, and **Mirror
+  left ↔ right** painting.
+- **Layers:** paint "what I see", the base layer, or the overlay (hat,
+  jacket, sleeves, pants). In overlay mode empty overlay pixels show as a
+  faint shell so you can paint on them. Either layer and any body part can be
+  hidden, and **Separate parts** pulls the limbs apart to reach the inner sides.
+- **Colours:** colour picker with alpha (for the overlay), hex input, a
+  palette and recent colours. Undo/redo (Ctrl+Z, Ctrl+Y), save with Ctrl+S.
+- **Formats:** 64×64 with classic (4 px) or slim (3 px) arms, and legacy
+  **64×32**. Legacy skins are shown as Minecraft shows them: left arm and leg
+  mirror the right ones, only the head has an overlay, and a fully opaque hat
+  layer is hidden. **Convert to 64×64** converts the way Minecraft does;
+  converting to 64×32 asks first (the extra parts are lost).
+- **Library:** skins are saved as standard PNGs in `skins/<name>.png` (the arm
+  model is remembered in `skins/skins.json`). New skins start from a starter
+  character, blank, or a copy of the current one. **Import…** (or dropping
+  PNG files on the window) adds 64×64 / 64×32 skins, guessing slim arms;
+  **Export…** saves a copy anywhere. Deleting (right-click a skin) moves it to
+  the recycle bin.
+
+### Characters
+
+**🎭 Characters** (Skins tab) has 40 ready-made characters: 20 boys (classic
+arms) and 20 girls (slim arms), each in Fantasy and Everyday styles. Filter
+by Boys/Girls and style, and drag the preview to turn it. **Play as this
+character** adds it to your skins and selects it on the Play screen. **Add to
+my skins** opens it in the editor. The pack is
+`crates/app/assets/characters/characters.zip`, laid out as
+`Boys_Skins/<Style>/NN_Name.png` and `Girls_Skins/<Style>/NN_Name.png`.
+Replace or extend it and rebuild to ship different characters.
+
+**Skin packs:** **Import…** (or dropping a file on the Skins screen) also
+accepts a **zip of skin PNGs**. Every 64×64 / 64×32 PNG inside is added,
+named after its file.
+
+### Playing with your skin
+
+Pick a skin under **Skin** on the Play screen (or **Play with this skin** in
+the editor). Offline accounts have no skin server, so the game gives the
+player one of its default skins. Before launch, mclaunch adds a small
+resource pack, `resourcepacks/mclaunch-skin-<hash>.zip`, that replaces the
+default skins with yours, and switches it on in `options.txt` (on top of
+your other packs):
+
+- 1.19.3+: all 18 default skins; 1.8–1.19.2: Steve and Alex; 1.6–1.7.10:
+  `steve.png` as 64×32; Alpha 1.2.2–1.5.2: a texture pack (`mob/char.png`).
+- The pack format is read from the game jar, so the pack is never shown as
+  incompatible.
+- The game decides slim or classic arms from your username's UUID. mclaunch
+  works that out and redraws the arms to match, so your skin always fits.
+- **Only you see it** (F5, inventory). Other players see a default skin.
+  Choosing **Game default** removes the pack from `options.txt`.
+
+## LAN and servers
+
+- **Open to LAN** works as in vanilla. The **LAN** tab lists games announced
+  on your network (UDP multicast 224.0.2.60:4445) and joins them with the
+  selected instance. Manual `host:port` join is there too.
+- The **Servers** tab creates local servers (Vanilla, Paper, Purpur, Folia,
+  Spigot via BuildTools, Fabric, Forge, NeoForge). It has Start/Stop, a live
+  console, a `server.properties` form and a RAM setting. You accept the EULA
+  yourself with a checkbox.
+- Local servers default to `online-mode=false` so offline profiles can join.
+  **That means anyone can join with any name: only use it for LAN or private
+  play** (and a whitelist if the port is reachable from the internet).
+- Quick-join: pick a saved server or LAN game on the Play screen. mclaunch
+  uses `--quickPlayMultiplayer` on 1.20+ and `--server/--port` on older
+  versions.
+
+## Keyboard
+
+- **Enter**: play the selected instance (Play screen)
+- **Ctrl+F**: search versions
+
+## Building
+
+Requires Rust 1.87+ (stable).
 
 ```bash
 cargo build --release -p mclaunch
 ```
 
-The binary is in `target/release/`. Run the tests with:
+The binary is `target/release/mclaunch(.exe)`, fully self-contained (the
+fonts and icon are embedded). On Windows the release build is a GUI app
+with no console window. Linux needs the usual X11/Wayland and OpenGL
+libraries at runtime.
+
+`scripts/package.sh` builds release binaries into `dist/`. On Linux/macOS it
+also cross-compiles `dist/mclaunch.exe` for Windows when
+[`zig`](https://ziglang.org/download/) and `cargo-zigbuild` are installed.
+
+### GitHub Actions
+
+`.github/workflows/build.yml` builds Windows x64, Linux x64 and macOS (Apple
+Silicon and Intel) on every push to `main`, then publishes a GitHub release.
+The tag and title come from `version` in `Cargo.toml`: `1.1.3` gives tag
+`v1.1.3` and title **mclaunch v1.1.3**. To release a new version, bump the
+version in `Cargo.toml` and push. Pushing again with the same version updates
+that release's files. Pull requests only build and test.
+
+The macOS builds are not signed. On first start macOS will block them:
+right-click → **Open**, or run `xattr -d com.apple.quarantine mclaunch`.
+
+### Tests
 
 ```bash
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-GitHub Actions builds Windows, Linux and macOS on every push. Pushing a tag publishes a release.
+Integration tests that need the network and Java are `#[ignore]`d. Run them
+with a scratch launcher root that has Java archives in `java/`:
 
----
+```bash
+MCLAUNCH_IT_ROOT=/path/to/root cargo test -p mclaunch-launch --test launch_matrix -- --ignored --test-threads=1
+MCLAUNCH_IT_ROOT=/path/to/root cargo test -p mclaunch-launch --test loader_matrix -- --ignored --test-threads=1
+MCLAUNCH_IT_ROOT=/path/to/root cargo test -p mclaunch-server --test server_it -- --ignored --test-threads=1
+cargo test -p mclaunch-loaders --test shaders_it -- --ignored
+MCLAUNCH_IT_ROOT=/path/to/root cargo test -p mclaunch-loaders --test modpack_it -- --ignored --test-threads=1
+cargo test -p mclaunch-loaders --test mods_it -- --ignored --test-threads=1
+cargo test -p mclaunch-download -- --ignored
+cargo test -p mclaunch -- --ignored temurin   # downloads real Temurin builds
+cargo test -p mclaunch-loaders -- --ignored live_search_each_kind   # Browse: search + install each kind
+MCLAUNCH_IT_ROOT=/path/to/root cargo test -p mclaunch -- --ignored apply_with_real_jars   # skin pack vs real jars
+```
 
-## 🧱 Architecture
+- The launch matrix covers rd-132211, a1.2.6, b1.7.3, 1.5.2, 1.8.9, 1.12.2,
+  1.16.5, 1.20.1, the latest release and the latest snapshot.
+- The loader matrix covers Fabric, Quilt, Forge (1.20.1, 1.12.2, legacy
+  1.7.10) and NeoForge.
+- Add `MCLAUNCH_IT_LAUNCH=1` to actually start each game (a window opens for
+  about 20 seconds).
+
+### Environment variables
+
+| Variable | Effect |
+|---|---|
+| `MCLAUNCH_HOME` | Use this folder instead of the executable's folder |
+| `MCLAUNCH_LOG` | Log filter, e.g. `debug` or `mclaunch_launch=trace` |
+| `MCLAUNCH_SCREEN` | Start on a tab (`play`, `mods`, `modpacks`, `browse`, `versions`, `servers`, `skins`, `java`, …) |
+| `MCLAUNCH_SCREENSHOT` | Save a PNG of the window after a few seconds, then exit |
+| `MCLAUNCH_CHARACTERS` | Open the Characters gallery at startup (screenshots) |
+| `MCLAUNCH_AUTOPLAY` | Launch the selected instance at startup (testing) |
+
+## Architecture
 
 ```
 crates/
-  core/      paths, config, version models, arguments, instances
-  safety/    the SafePath guard that protects user data
-  download/  downloader, SHA-1/SHA-256 integrity, Temurin installer
-  java/      Java discovery, extraction and version matching
-  launch/    classpath, natives, process launch, log parsing
-  loaders/   mod loaders, Modrinth/CurseForge, content, modpacks, shaders
+  core/      paths, config, manifest + version JSON models, rules, args, instances
+  safety/    SafePath guard
+  download/  HTTP, parallel downloader, SHA-1/SHA-256 integrity, install/verify/repair
+  java/      java/ archive scan, extraction, detection, version mapping
+  launch/    classpath, natives, legacy fixes, process spawn, log parsing
+  loaders/   Fabric/Quilt/Forge/NeoForge/OptiFine, Modrinth, modpacks, server sources, shaders
   lan/       LAN discovery
   server/    local servers
-  app/       egui interface, 3D skin editor (binary: mclaunch)
+  app/       egui front-end (binary: mclaunch)
 ```
 
----
+Long tasks run on tokio. The UI receives progress and results over a
+`tokio::sync::mpsc` channel and never blocks.
 
-## 📜 Credits
+## Notes and limitations
 
-- Created by **Karteek Vallabhaneni**.
-- Header font: *Press Start 2P* (SIL Open Font License 1.1).
-- Java builds: Eclipse Temurin by Adoptium.
-- Content: Modrinth and CurseForge and their creators. Please support the mod authors you enjoy!
-
-*This project was made with the help of AI.*
-
-[![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-blue.svg)](https://creativecommons.org/licenses/by-nc-sa/4.0/)
+- Old LWJGL 2 versions on Linux need the `xrandr` program. mclaunch provides
+  a small stand-in if it's missing.
+- The OptiFine patch step uses OptiFine's own `optifine.Patcher` and falls
+  back to the plain jar. It has not been tested against every OptiFine
+  release.
+- Spigot's BuildTools needs `git` on Linux/macOS (it downloads a portable
+  git on Windows).
+- In-game skins are local only (see "Playing with your skin").
+- The UI is English only for now.
+- The header font is *Press Start 2P* (SIL Open Font License 1.1, see
+  `crates/app/assets/fonts/OFL.txt`).

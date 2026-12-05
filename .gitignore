@@ -1,1 +1,16 @@
 /target
+/dist
+# runtime data when running from the repo root
+/config.toml
+/java/
+/versions/
+/libraries/
+/assets/
+/instances/
+/loaders/
+/servers/
+/integrity/
+/logs/
+/cache/
+/skins/
+.DS_Store

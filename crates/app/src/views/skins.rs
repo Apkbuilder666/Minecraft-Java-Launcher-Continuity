@@ -173,6 +173,11 @@ pub struct SkinsUi {
     stroke_done: HashSet<(usize, usize)>,
     new_dialog: Option<NewDialog>,
     pending: Option<Pending>,
+    /// Characters gallery
+    gallery_open: bool,
+    gallery_group: Option<crate::characters::Group>,
+    gallery_category: Option<String>,
+    gallery_selected: Option<usize>,
 }
 
 impl Default for SkinsUi {
@@ -201,6 +206,11 @@ impl Default for SkinsUi {
             stroke_done: HashSet::new(),
             new_dialog: None,
             pending: None,
+            // developer aid (screenshots): open the gallery at startup
+            gallery_open: std::env::var_os("MCLAUNCH_CHARACTERS").is_some(),
+            gallery_group: None,
+            gallery_category: None,
+            gallery_selected: std::env::var_os("MCLAUNCH_CHARACTERS").map(|_| 0),
         }
     }
 }
@@ -460,6 +470,34 @@ impl McApp {
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
+            if label.to_ascii_lowercase().ends_with(".zip") {
+                // a skin pack: every skin PNG inside
+                let res = std::fs::read(&f).map_err(|e| e.to_string()).and_then(|b| crate::characters::read_zip(&b));
+                match res {
+                    Ok((skins, errors)) => {
+                        let mut added = 0;
+                        for c in skins {
+                            match self.add_to_library(&c.name, c.image, c.arms) {
+                                Ok(n) => {
+                                    added += 1;
+                                    last = Some(n);
+                                }
+                                Err(e) => self.toast(ToastKind::Error, format!("{}: {e}", c.name)),
+                            }
+                        }
+                        if added == 0 {
+                            self.toast(ToastKind::Error, format!("{label}: no 64×64 or 64×32 skin PNGs inside"));
+                        } else {
+                            self.toast(ToastKind::Success, format!("Imported {added} skin(s) from {label}"));
+                        }
+                        if !errors.is_empty() {
+                            self.toast(ToastKind::Error, format!("{label}: {} file(s) skipped ({})", errors.len(), errors[0]));
+                        }
+                    }
+                    Err(e) => self.toast(ToastKind::Error, format!("{label}: {e}")),
+                }
+                continue;
+            }
             let res = std::fs::read(&f)
                 .map_err(|e| e.to_string())
                 .and_then(|b| SkinImage::decode_png(&b));
@@ -493,10 +531,23 @@ impl McApp {
         }
     }
 
+    /// Save a skin into the library under a free name based on `base`.
+    pub fn add_to_library(&mut self, base: &str, image: SkinImage, arms: ArmModel) -> Result<String, String> {
+        if !self.skins_ui.loaded {
+            self.reload_skins();
+        }
+        let svc = self.services().clone();
+        let name = unique_name(&self.skins_ui.library, base);
+        save_skin(&svc.safe, &svc.paths, &name, &image, arms)?;
+        self.skins_ui.library.push(SkinEntry { name: name.clone(), image, arms });
+        self.skins_ui.library.sort_by_key(|e| e.name.to_lowercase());
+        Ok(name)
+    }
+
     fn pick_skin_files(&mut self) {
         let dialog = rfd::AsyncFileDialog::new()
             .set_title("Import skins")
-            .add_filter("Skin PNG", &["png"])
+            .add_filter("Skins (PNG or zip of PNGs)", &["png", "zip"])
             .pick_files();
         let b = self.backend.clone();
         self.backend.spawn(async move {
@@ -595,6 +646,7 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
 
     new_dialog(app, ui.ctx());
     pending_dialog(app, ui.ctx());
+    gallery(app, ui.ctx());
 }
 
 fn shortcuts(app: &mut McApp, ui: &mut Ui) {
@@ -649,10 +701,17 @@ fn library_panel(app: &mut McApp, ui: &mut Ui) {
                 open_new_dialog(app);
             }
         }
-        if ui.button("+ Import…").on_hover_text("Import 64×64 or 64×32 PNG skins (or drop them on the window)").clicked() {
+        if ui.button("+ Import…").on_hover_text("Import 64×64 or 64×32 PNG skins, or a zip of them (or drop them on the window)").clicked() {
             app.pick_skin_files();
         }
     });
+    if ui
+        .add_sized([ui.available_width(), 28.0], egui::Button::new("🎭 Characters"))
+        .on_hover_text("Ready-made characters to use or edit")
+        .clicked()
+    {
+        app.skins_ui.gallery_open = true;
+    }
     ui.add_space(6.0);
     if app.skins_ui.library.is_empty() {
         ui.label(widgets::dim("No saved skins yet. Paint one and press Save.", &pal));
@@ -1420,6 +1479,142 @@ fn pending_dialog(app: &mut McApp, ctx: &egui::Context) {
     }
 }
 
+/// Characters gallery: preview the bundled characters in 3D, add one to
+/// your skins, or play as it straight away.
+fn gallery(app: &mut McApp, ctx: &egui::Context) {
+    use crate::characters::{bundled, Group};
+    if !app.skins_ui.gallery_open {
+        return;
+    }
+    let pal = app.pal;
+    let all = bundled();
+    let mut open = true;
+    let mut action: Option<(usize, bool)> = None; // (index, play as)
+    let categories: Vec<String> = {
+        let mut c: Vec<String> = all.iter().map(|c| c.category.clone()).filter(|c| !c.is_empty()).collect();
+        c.sort();
+        c.dedup();
+        c
+    };
+    let cam = Camera { yaw: 0.5, pitch: 0.12, distance: 62.0, target_y: 16.0 };
+    egui::Window::new("🎭 Characters")
+        .collapsible(false)
+        .default_size([780.0, 560.0])
+        .open(&mut open)
+        .show(ctx, |ui| {
+            let st = &mut app.skins_ui;
+            ui.horizontal(|ui| {
+                ui.label(widgets::dim("Show:", &pal));
+                for (label, g) in [("All", None), ("Boys", Some(Group::Boys)), ("Girls", Some(Group::Girls))] {
+                    if ui.selectable_label(st.gallery_group == g, label).clicked() {
+                        st.gallery_group = g;
+                        st.gallery_selected = None;
+                    }
+                }
+                ui.separator();
+                if ui.selectable_label(st.gallery_category.is_none(), "Any style").clicked() {
+                    st.gallery_category = None;
+                    st.gallery_selected = None;
+                }
+                for c in &categories {
+                    if ui.selectable_label(st.gallery_category.as_ref() == Some(c), c).clicked() {
+                        st.gallery_category = Some(c.clone());
+                        st.gallery_selected = None;
+                    }
+                }
+            });
+            ui.add_space(6.0);
+            let shown: Vec<usize> = (0..all.len())
+                .filter(|&i| st.gallery_group.is_none_or(|g| all[i].group == g))
+                .filter(|&i| st.gallery_category.as_ref().is_none_or(|c| &all[i].category == c))
+                .collect();
+            // selected character: big preview + actions
+            if let Some(sel) = st.gallery_selected.filter(|i| shown.contains(i)) {
+                let c = &all[sel];
+                ui.horizontal(|ui| {
+                    let (rect, resp) = ui.allocate_exact_size(egui::vec2(150.0, 200.0), Sense::drag());
+                    if resp.dragged() {
+                        st.camera.yaw += resp.drag_delta().x * 0.012;
+                    }
+                    let model = st.model(c.image.is_legacy(), c.arms);
+                    let big = Camera { yaw: st.camera.yaw, ..cam };
+                    skin::render(ui.painter(), rect, &model, &c.image, &big, &RenderOptions { background: Some(pal.panel), ..Default::default() });
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(&c.name).strong().size(18.0));
+                        ui.label(widgets::dim(
+                            format!(
+                                "{} · {} · {} arms",
+                                c.group.label(),
+                                c.category,
+                                if c.arms == ArmModel::Slim { "slim" } else { "classic" }
+                            ),
+                            &pal,
+                        ));
+                        ui.label(widgets::dim("Drag the preview to turn it.", &pal));
+                        ui.add_space(8.0);
+                        if widgets::accent_button(ui, &pal, "▶ Play as this character").clicked() {
+                            action = Some((sel, true));
+                        }
+                        if ui.button("+ Add to my skins (edit it)").clicked() {
+                            action = Some((sel, false));
+                        }
+                    });
+                });
+                ui.separator();
+            } else {
+                ui.label(widgets::dim("Click a character to preview it.", &pal));
+            }
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                    for &i in &shown {
+                        let c = &all[i];
+                        let selected = st.gallery_selected == Some(i);
+                        let resp = widgets::clickable_area(ui, egui::vec2(104.0, 150.0), |ui| {
+                            let (rect, _) = ui.allocate_exact_size(egui::vec2(104.0, 128.0), Sense::hover());
+                            // only draw cards that are on screen
+                            if ui.is_rect_visible(rect) {
+                                let model = st.model(c.image.is_legacy(), c.arms);
+                                skin::render(ui.painter(), rect, &model, &c.image, &cam, &RenderOptions { background: Some(pal.panel), ..Default::default() });
+                            }
+                            ui.add(egui::Label::new(RichText::new(&c.name).size(12.0)).truncate());
+                        });
+                        if selected {
+                            ui.painter().rect_stroke(resp.rect, 8.0, egui::Stroke::new(2.0_f32, pal.accent), egui::StrokeKind::Outside);
+                        }
+                        if resp.clicked() {
+                            st.gallery_selected = Some(i);
+                        }
+                        resp.on_hover_text(format!("{} · {}", c.group.label(), c.category));
+                    }
+                });
+            });
+        });
+    if let Some((i, play)) = action {
+        let c = &all[i];
+        match app.add_to_library(&c.name, c.image.clone(), c.arms) {
+            Ok(name) => {
+                if play {
+                    app.config.play_skin = name.clone();
+                    app.save_config();
+                    app.toast(ToastKind::Success, format!("You'll play as \"{name}\" next time you press Play"));
+                    app.skins_ui.gallery_open = false;
+                } else {
+                    app.toast(ToastKind::Success, format!("Added \"{name}\" to your skins"));
+                    if !app.skins_ui.editing.as_ref().is_some_and(|e| e.dirty) {
+                        app.open_skin(&name);
+                        app.skins_ui.gallery_open = false;
+                    }
+                }
+            }
+            Err(e) => app.toast(ToastKind::Error, format!("Could not add {}: {e}", c.name)),
+        }
+    }
+    if !open {
+        app.skins_ui.gallery_open = false;
+    }
+}
+
 /// Play screen: which skin to join the game with.
 pub fn play_skin_picker(app: &mut McApp, ui: &mut Ui) {
     let pal = app.pal;
@@ -1488,6 +1683,14 @@ pub fn play_skin_picker(app: &mut McApp, ui: &mut Ui) {
 /// Is every dropped file a PNG (then it is a skin import)?
 pub fn all_png(files: &[PathBuf]) -> bool {
     !files.is_empty() && files.iter().all(|p| is_png(p))
+}
+
+/// On the Skins screen, PNGs and zips of PNGs are skin imports.
+pub fn skin_drop(files: &[PathBuf]) -> bool {
+    !files.is_empty()
+        && files
+            .iter()
+            .all(|p| is_png(p) || p.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")))
 }
 
 fn is_png(p: &Path) -> bool {

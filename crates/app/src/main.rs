@@ -4,6 +4,7 @@
 
 mod app;
 mod backend;
+mod characters;
 mod game;
 mod icon;
 mod javainstall;
