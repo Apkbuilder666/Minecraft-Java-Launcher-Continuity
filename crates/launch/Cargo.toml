@@ -1,0 +1,22 @@
+[package]
+name = "mclaunch-launch"
+description = "Classpath, natives, process spawning and log streaming"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mclaunch-core.workspace = true
+mclaunch-download.workspace = true
+mclaunch-java.workspace = true
+mclaunch-safety.workspace = true
+tokio.workspace = true
+zip.workspace = true
+regex.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+chrono.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true
+mclaunch-loaders.workspace = true

@@ -1,0 +1,61 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core",
+    "crates/download",
+    "crates/java",
+    "crates/loaders",
+    "crates/launch",
+    "crates/safety",
+    "crates/lan",
+    "crates/server",
+    "crates/app",
+]
+
+[workspace.package]
+version = "1.1.2"
+edition = "2021"
+rust-version = "1.87"
+
+[workspace.dependencies]
+mclaunch-core = { path = "crates/core" }
+mclaunch-download = { path = "crates/download" }
+mclaunch-java = { path = "crates/java" }
+mclaunch-loaders = { path = "crates/loaders" }
+mclaunch-launch = { path = "crates/launch" }
+mclaunch-safety = { path = "crates/safety" }
+mclaunch-lan = { path = "crates/lan" }
+mclaunch-server = { path = "crates/server" }
+
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+tracing-appender = "0.2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "fs", "process", "net", "time", "io-util"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json"] }
+futures = "0.3"
+sha1 = "0.10"
+sha2 = "0.10"
+md-5 = "0.10"
+hex = "0.4"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+flate2 = "1"
+tar = "0.4"
+regex = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+trash = "5"
+socket2 = { version = "0.5", features = ["all"] }
+tempfile = "3"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 2

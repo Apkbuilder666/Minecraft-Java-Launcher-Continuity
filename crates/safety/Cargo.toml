@@ -1,0 +1,13 @@
+[package]
+name = "mclaunch-safety"
+description = "SafePath guard: every destructive file operation in mclaunch goes through here"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+tracing.workspace = true
+trash.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,10 @@
+[package]
+name = "mclaunch-lan"
+description = "LAN world discovery over UDP multicast"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+socket2.workspace = true
+tokio.workspace = true
+tracing.workspace = true

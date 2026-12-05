@@ -1,0 +1,22 @@
+[package]
+name = "mclaunch-download"
+description = "Parallel downloader, SHA-1/SHA-256 verification and repair"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mclaunch-core.workspace = true
+mclaunch-safety.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+futures.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

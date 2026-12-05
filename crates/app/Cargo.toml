@@ -1,0 +1,38 @@
+[package]
+name = "mclaunch"
+description = "Offline-first Minecraft: Java Edition launcher"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "mclaunch"
+path = "src/main.rs"
+
+[dependencies]
+mclaunch-core.workspace = true
+mclaunch-download.workspace = true
+mclaunch-java.workspace = true
+mclaunch-lan.workspace = true
+mclaunch-launch.workspace = true
+mclaunch-loaders.workspace = true
+mclaunch-safety.workspace = true
+mclaunch-server.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+flate2.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+zip.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tracing-appender.workspace = true
+eframe = "0.31.1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+open = "5"
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
+
+[dev-dependencies]
+tempfile.workspace = true

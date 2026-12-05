@@ -1,0 +1,21 @@
+[package]
+name = "mclaunch-java"
+description = "Java runtime discovery from java/*.zip archives"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mclaunch-core.workspace = true
+mclaunch-safety.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+zip.workspace = true
+flate2.workspace = true
+tar.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

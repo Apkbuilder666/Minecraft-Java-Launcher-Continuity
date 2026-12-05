@@ -1,0 +1,22 @@
+[package]
+name = "mclaunch-loaders"
+description = "Mod loader and server software installers"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mclaunch-core.workspace = true
+mclaunch-download.workspace = true
+mclaunch-safety.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+futures.workspace = true
+toml.workspace = true
+tokio.workspace = true
+zip.workspace = true
+regex.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
