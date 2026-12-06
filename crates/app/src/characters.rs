@@ -159,10 +159,10 @@ mod tests {
     #[test]
     fn bundled_pack() {
         let all = bundled();
-        assert_eq!(all.len(), 40);
+        assert_eq!(all.len(), 140);
         let boys = all.iter().filter(|c| c.group == Group::Boys).count();
         let girls = all.iter().filter(|c| c.group == Group::Girls).count();
-        assert_eq!((boys, girls), (20, 20));
+        assert_eq!((boys, girls), (70, 70));
         assert!(all.iter().filter(|c| c.group == Group::Girls).all(|c| c.arms == ArmModel::Slim));
         assert!(all.iter().filter(|c| c.group == Group::Boys).all(|c| c.arms == ArmModel::Classic));
         let knight = all.iter().find(|c| c.name == "Iron Knight").unwrap();

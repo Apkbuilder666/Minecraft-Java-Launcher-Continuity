@@ -289,8 +289,8 @@ The **Skins** tab is a 3D editor: you paint directly on the player model.
 
 ### Characters
 
-**🎭 Characters** (Skins tab) has 40 ready-made characters: 20 boys (classic
-arms) and 20 girls (slim arms), each in Fantasy and Everyday styles. Filter
+**🎭 Characters** (Skins tab) has 140 ready-made characters: 70 boys (classic
+arms) and 70 girls (slim arms), each in Fantasy and Everyday styles. Filter
 by Boys/Girls and style, and drag the preview to turn it. **Play as this
 character** adds it to your skins and selects it on the Play screen. **Add to
 my skins** opens it in the editor. The pack is
