@@ -1,5 +1,4 @@
-//! Mods: install and manage the mods of an instance, or the global mod list
-//! that is added to every compatible instance when it launches.
+//! Mods: install and manage the mods of an instance.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -8,7 +7,7 @@ use eframe::egui::{self, Align, Layout, RichText, Ui};
 use mclaunch_core::InstanceConfig;
 use mclaunch_core::LoaderKind;
 use mclaunch_loaders::mods::{
-    self, GlobalMod, InstalledMod, ModVersion, ProjectRef, SearchHit, Source, Update,
+    self, InstalledMod, ModVersion, ProjectRef, SearchHit, Source, Update,
 };
 use mclaunch_loaders::Loaders;
 
@@ -20,7 +19,6 @@ use crate::widgets;
 /// Whose mods are shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModsTarget {
-    Global,
     Instance(String),
 }
 
@@ -36,7 +34,6 @@ pub struct ModsUi {
     pub tab: Tab,
     /// Installed mods of `loaded_for`.
     pub installed: Vec<InstalledMod>,
-    pub global: Vec<GlobalMod>,
     pub loaded_for: Option<ModsTarget>,
     pub loading: bool,
     pub filter: String,
@@ -51,7 +48,7 @@ pub struct ModsUi {
     pub cf_id: String,
     /// Project ids being installed.
     pub installing: HashSet<String>,
-    /// File (or global id) waiting for "remove?" confirmation.
+    /// File waiting for "remove?" confirmation.
     pub confirm_remove: Option<(String, String)>,
     /// The "choose version" window.
     pub picker: Option<Picker>,
@@ -149,7 +146,6 @@ impl Default for ModsUi {
             target: None,
             tab: Tab::Installed,
             installed: Vec::new(),
-            global: Vec::new(),
             loaded_for: None,
             loading: false,
             filter: String::new(),
@@ -178,7 +174,7 @@ impl McApp {
         self.config.curseforge_key()
     }
 
-    /// Reload the installed list (or the global list) in the background.
+    /// Reload the installed list in the background.
     pub fn refresh_mods(&mut self) {
         let Some(target) = self.mods_ui.target.clone() else {
             return;
@@ -190,8 +186,7 @@ impl McApp {
         self.backend.spawn(async move {
             let t = target.clone();
             let res = tokio::task::spawn_blocking(move || match &t {
-                ModsTarget::Global => (Vec::new(), mods::load_global(&paths)),
-                ModsTarget::Instance(n) => (mods::list_installed(&paths.instance_dir(n)), Vec::new()),
+                ModsTarget::Instance(n) => mods::list_installed(&paths.instance_dir(n)),
             })
             .await;
             b.apply(move |app| {
@@ -199,9 +194,8 @@ impl McApp {
                     return;
                 }
                 app.mods_ui.loading = false;
-                if let Ok((installed, global)) = res {
+                if let Ok(installed) = res {
                     app.mods_ui.installed = installed;
-                    app.mods_ui.global = global;
                     app.mods_ui.loaded_for = Some(target);
                 }
             });
@@ -213,13 +207,6 @@ impl McApp {
         let res = match self.mods_ui.target.clone() {
             Some(ModsTarget::Instance(n)) => {
                 mods::set_enabled(&svc.safe, &svc.paths.instance_dir(&n), &file, enabled).map(|_| ())
-            }
-            Some(ModsTarget::Global) => {
-                let g = self.mods_ui.global.iter().find(|g| g.id == file).cloned();
-                match g {
-                    Some(g) => mods::set_global_enabled(&svc.safe, &svc.paths, g.source, &g.id, enabled),
-                    None => Ok(()),
-                }
             }
             None => Ok(()),
         };
@@ -233,12 +220,6 @@ impl McApp {
         let svc = self.services().clone();
         let res = match self.mods_ui.target.clone() {
             Some(ModsTarget::Instance(n)) => mods::remove(&svc.safe, &svc.paths.instance_dir(&n), &file),
-            Some(ModsTarget::Global) => {
-                match self.mods_ui.global.iter().find(|g| g.id == file).cloned() {
-                    Some(g) => mods::remove_global(&svc.safe, &svc.paths, g.source, &g.id),
-                    None => Ok(()),
-                }
-            }
             None => Ok(()),
         };
         match res {
@@ -269,7 +250,6 @@ impl McApp {
         };
         let svc = self.services().clone();
         let results = match &target {
-            ModsTarget::Global => mods::import_global(&svc.safe, &svc.paths, &files),
             ModsTarget::Instance(n) => mods::import_local(&svc.safe, &svc.paths.instance_dir(n), &files),
         };
         for (name, res) in results {
@@ -312,23 +292,7 @@ impl McApp {
         let Some(target) = self.mods_ui.target.clone() else {
             return;
         };
-        let svc = self.services().clone();
-        if target == ModsTarget::Global {
-            match mods::add_global(&svc.safe, &svc.paths, &project) {
-                Ok(true) => self.toast(
-                    ToastKind::Success,
-                    format!(
-                        "Added {} to global mods. It is installed into each compatible instance when it launches.",
-                        project.title
-                    ),
-                ),
-                Ok(false) => self.toast(ToastKind::Info, format!("{} is already a global mod", project.title)),
-                Err(e) => self.toast(ToastKind::Error, e.to_string()),
-            }
-            self.refresh_mods();
-            return;
-        }
-        let ModsTarget::Instance(name) = target else { return };
+        let ModsTarget::Instance(name) = target;
         let Some(inst) = self.mods_instance(&name) else { return };
         let key = self.cf_key();
         self.mods_ui.installing.insert(project.id.clone());
@@ -336,7 +300,7 @@ impl McApp {
         self.backend.job(format!("Installing {title}"), move |j| async move {
             let loaders = Loaders::new(j.services.installer());
             let t = mods::Target::for_instance(&j.services.paths, &inst);
-            let res = mods::install(&loaders, key.as_deref(), &project, &t, false, &j.progress).await;
+            let res = mods::install(&loaders, key.as_deref(), &project, &t, &j.progress).await;
             let id = project.id.clone();
             j.backend.apply(move |app| {
                 app.mods_ui.installing.remove(&id);
@@ -487,34 +451,6 @@ impl McApp {
         });
     }
 
-    fn apply_global_now(&mut self) {
-        let instances = self.instances.clone();
-        let key = self.cf_key();
-        self.backend.job("Adding global mods to instances", move |j| async move {
-            let loaders = Loaders::new(j.services.installer());
-            let reports =
-                mods::sync_global_all(&loaders, key.as_deref(), &j.services.paths, &instances, &j.progress)
-                    .await;
-            let changed: Vec<String> = reports
-                .iter()
-                .filter(|(_, r)| !r.added.is_empty() || !r.disabled.is_empty())
-                .map(|(n, r)| format!("{n}: +{} −{}", r.added.len(), r.disabled.len()))
-                .collect();
-            let notes: Vec<String> = reports
-                .iter()
-                .flat_map(|(n, r)| r.notes.iter().map(move |x| format!("{n}: {x}")))
-                .collect();
-            let mut msg = if changed.is_empty() {
-                "Global mods: every instance is up to date".to_string()
-            } else {
-                format!("Global mods applied — {}", changed.join(", "))
-            };
-            for n in notes.iter().take(3) {
-                msg.push_str(&format!("\n{n}"));
-            }
-            Ok(JobDone::msg(msg))
-        });
-    }
 }
 
 enum Action {
@@ -534,13 +470,10 @@ enum Action {
     Versions(ProjectRef, String),
     InstallPicked,
     ClosePicker,
-    UseGlobal(bool),
-    ApplyGlobal,
 }
 
 fn target_label(app: &McApp, t: &ModsTarget) -> String {
     match t {
-        ModsTarget::Global => "🌐 Global (all instances)".into(),
         ModsTarget::Instance(n) => match app.instances.iter().find(|i| &i.name == n) {
             Some(i) => format!("{n}  —  MC {} · {}", i.mc_version, i.loader.label()),
             None => n.clone(),
@@ -548,7 +481,7 @@ fn target_label(app: &McApp, t: &ModsTarget) -> String {
     }
 }
 
-/// Mods screen: installed and global mods (searching lives in Browse).
+/// Mods screen: an instance's installed mods (searching lives in Browse).
 pub fn show(app: &mut McApp, ui: &mut Ui) {
     body(app, ui, false);
 }
@@ -572,33 +505,48 @@ fn body(app: &mut McApp, ui: &mut Ui, browse_mode: bool) {
         app.search_mods();
     }
 
-    // Default target: the selected instance if it loads mods.
-    if app.mods_ui.target.is_none() {
+    // Target: the chosen instance, else the selected one if it loads mods,
+    // else the first modded instance.
+    let valid = |app: &McApp, n: &str| app.instances.iter().any(|i| i.name == n && i.loader.uses_mods_folder());
+    let current_ok = matches!(&app.mods_ui.target, Some(ModsTarget::Instance(n)) if valid(app, n));
+    if !current_ok {
         let t = app
             .selected_instance()
             .filter(|i| i.loader.uses_mods_folder())
-            .map(|i| ModsTarget::Instance(i.name.clone()))
-            .or_else(|| {
-                app.instances
-                    .iter()
-                    .find(|i| i.loader.uses_mods_folder())
-                    .map(|i| ModsTarget::Instance(i.name.clone()))
-            })
-            .unwrap_or(ModsTarget::Global);
-        actions.push(Action::Target(t));
-    } else if let Some(ModsTarget::Instance(n)) = &app.mods_ui.target {
-        if !app.instances.iter().any(|i| &i.name == n) && !app.instances.is_empty() {
-            actions.push(Action::Target(ModsTarget::Global));
+            .or_else(|| app.instances.iter().find(|i| i.loader.uses_mods_folder()))
+            .map(|i| ModsTarget::Instance(i.name.clone()));
+        match t {
+            Some(t) => actions.push(Action::Target(t)),
+            None => {
+                app.mods_ui.target = None;
+                if !browse_mode {
+                    widgets::pixel_heading(ui, "Mods", 16.0);
+                    ui.add_space(8.0);
+                }
+                widgets::card(ui, &pal, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new("No instance with a mod loader yet").strong());
+                    ui.label(widgets::dim(
+                        "Mods need Fabric, Quilt, Forge or NeoForge. Create an instance with one of them (Instances → New instance, or the Loaders tab).",
+                        &pal,
+                    ));
+                });
+                return;
+            }
         }
     }
     if app.mods_ui.loaded_for != app.mods_ui.target && !app.mods_ui.loading && app.mods_ui.target.is_some() {
         app.refresh_mods();
     }
 
-    let target = app.mods_ui.target.clone().unwrap_or(ModsTarget::Global);
+    let target = app
+        .mods_ui
+        .target
+        .clone()
+        .or_else(|| actions.iter().find_map(|a| if let Action::Target(t) = a { Some(t.clone()) } else { None }))
+        .expect("a target was chosen above");
     let inst = match &target {
         ModsTarget::Instance(n) => app.instances.iter().find(|i| &i.name == n).cloned(),
-        ModsTarget::Global => None,
     };
 
     ui.horizontal(|ui| {
@@ -613,12 +561,6 @@ fn body(app: &mut McApp, ui: &mut Ui, browse_mode: bool) {
             .width(340.0)
             .height(400.0)
             .show_ui(ui, |ui| {
-                if ui
-                    .selectable_label(target == ModsTarget::Global, target_label(app, &ModsTarget::Global))
-                    .clicked()
-                {
-                    actions.push(Action::Target(ModsTarget::Global));
-                }
                 for i in &app.instances {
                     let t = ModsTarget::Instance(i.name.clone());
                     let ok = i.loader.uses_mods_folder();
@@ -640,37 +582,17 @@ fn body(app: &mut McApp, ui: &mut Ui, browse_mode: bool) {
         });
     });
     ui.add_space(8.0);
-    ui.horizontal(|ui| {
-        if !browse_mode && widgets::accent_button(ui, &pal, "🔎 Find mods (Browse)").clicked() {
-            actions.push(Action::Tab(Tab::Browse));
-        }
-        ui.add_space(12.0);
-        match &inst {
-            Some(i) => {
-                let mut on = i.global_mods;
-                if ui
-                    .checkbox(&mut on, "Use global mods")
-                    .on_hover_text("Add the global mods that fit this instance when it launches")
-                    .changed()
-                {
-                    actions.push(Action::UseGlobal(on));
-                }
+    if !browse_mode {
+        ui.horizontal(|ui| {
+            if widgets::accent_button(ui, &pal, "🔎 Find mods (Browse)").clicked() {
+                actions.push(Action::Tab(Tab::Browse));
             }
-            None => {
-                ui.label(widgets::dim(
-                    "Global mods are added to every compatible instance (right Minecraft version and loader) when it launches.",
-                    &pal,
-                ));
-            }
-        }
-    });
-    ui.add_space(8.0);
+        });
+        ui.add_space(8.0);
+    }
 
     match app.mods_ui.tab {
-        Tab::Installed => match &target {
-            ModsTarget::Instance(_) => installed_tab(app, ui, &mut actions),
-            ModsTarget::Global => global_tab(app, ui, &mut actions),
-        },
+        Tab::Installed => installed_tab(app, ui, &mut actions),
         Tab::Browse => browse_tab(app, ui, inst.as_ref(), &mut actions),
     }
 
@@ -720,7 +642,6 @@ fn body(app: &mut McApp, ui: &mut Ui, browse_mode: bool) {
             Action::Import => app.pick_mod_jars(),
             Action::Folder => {
                 let dir = match &target {
-                    ModsTarget::Global => mods::global_dir(&app.services().paths),
                     ModsTarget::Instance(n) => app.services().paths.instance_dir(n).join("mods"),
                 };
                 open_path(app, &dir);
@@ -737,15 +658,6 @@ fn body(app: &mut McApp, ui: &mut Ui, browse_mode: bool) {
                     app.toast(ToastKind::Error, format!("Cannot open {u}: {e}"));
                 }
             }
-            Action::UseGlobal(on) => {
-                if let Some(mut cfg) = inst.clone() {
-                    cfg.global_mods = on;
-                    if let Err(e) = app.save_instance(&cfg) {
-                        app.toast(ToastKind::Error, e);
-                    }
-                }
-            }
-            Action::ApplyGlobal => app.apply_global_now(),
         }
     }
 }
@@ -838,9 +750,7 @@ fn installed_tab(app: &mut McApp, ui: &mut Ui, actions: &mut Vec<Action>) {
                                 Source::Local => ("Local", pal.dim),
                             };
                             widgets::badge(ui, label, color);
-                            if m.record.as_ref().is_some_and(|r| r.global) {
-                                widgets::badge(ui, "global", pal.info);
-                            } else if m.record.as_ref().is_some_and(|r| r.dependency) {
+                            if m.record.as_ref().is_some_and(|r| r.dependency) {
                                 widgets::badge(ui, "dependency", pal.dim);
                             }
                         });
@@ -862,71 +772,6 @@ fn installed_tab(app: &mut McApp, ui: &mut Ui, actions: &mut Vec<Action>) {
                         }
                         if ui.button("🗑").on_hover_text("Remove (recycle bin)").clicked() {
                             actions.push(Action::AskRemove(m.file.clone(), m.name.clone()));
-                        }
-                        ui.end_row();
-                    }
-                });
-        });
-}
-
-fn global_tab(app: &mut McApp, ui: &mut Ui, actions: &mut Vec<Action>) {
-    let pal = app.pal;
-    let st = &app.mods_ui;
-    ui.horizontal(|ui| {
-        ui.label(widgets::dim(format!("{} global mod(s)", st.global.len()), &pal));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui
-                .add_enabled(!st.global.is_empty(), egui::Button::new("⟳ Apply to instances now"))
-                .on_hover_text("Otherwise this happens when each instance launches")
-                .clicked()
-            {
-                actions.push(Action::ApplyGlobal);
-            }
-        });
-    });
-    ui.add_space(6.0);
-    if st.global.is_empty() {
-        widgets::card(ui, &pal, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label("No global mods yet.");
-            ui.label(widgets::dim(
-                "Global mods are added to every instance with a matching loader when it launches. For Modrinth and CurseForge mods the right version for each instance's Minecraft version is downloaded; imported jars are only added where they fit.",
-                &pal,
-            ));
-            ui.add_space(6.0);
-            if widgets::accent_button(ui, &pal, "Browse mods").clicked() {
-                actions.push(Action::Tab(Tab::Browse));
-            }
-        });
-        return;
-    }
-    egui::ScrollArea::vertical()
-        .id_salt("mods_global_scroll")
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            egui::Grid::new("mods_global")
-                .num_columns(4)
-                .striped(true)
-                .spacing([14.0, 8.0])
-                .show(ui, |ui| {
-                    for g in &st.global {
-                        let mut on = g.enabled;
-                        if widgets::toggle(ui, &pal, &mut on)
-                            .on_hover_text(if g.enabled { "Switch off" } else { "Switch on" })
-                            .changed()
-                        {
-                            actions.push(Action::Toggle(g.id.clone(), on));
-                        }
-                        let title = if g.title.is_empty() { &g.id } else { &g.title };
-                        widgets::fixed_label(ui, 320.0, RichText::new(title).strong());
-                        let (label, color) = match g.source {
-                            Source::Modrinth => ("Modrinth", pal.accent),
-                            Source::CurseForge => ("CurseForge", pal.warn),
-                            Source::Local => ("Local jar", pal.dim),
-                        };
-                        widgets::badge(ui, label, color);
-                        if ui.button("🗑").on_hover_text("Remove from global mods").clicked() {
-                            actions.push(Action::AskRemove(g.id.clone(), title.clone()));
                         }
                         ui.end_row();
                     }
@@ -979,7 +824,7 @@ fn browse_tab(app: &mut McApp, ui: &mut Ui, inst: Option<&InstanceConfig>, actio
                 ui.add(egui::TextEdit::singleline(&mut st.cf_id).desired_width(120.0).hint_text("e.g. 238222"));
                 let id = st.cf_id.trim().to_string();
                 let valid = !id.is_empty() && id.chars().all(|c| c.is_ascii_digit());
-                let label = if inst.is_some() { "⬇ Install" } else { "+ Add to global" };
+                let label = "⬇ Install";
                 let project = ProjectRef {
                     source: Source::CurseForge,
                     id: id.clone(),
@@ -1009,7 +854,6 @@ fn browse_tab(app: &mut McApp, ui: &mut Ui, inst: Option<&InstanceConfig>, actio
         .iter()
         .filter_map(|m| m.record.as_ref())
         .map(|r| (r.source, r.project_id.clone()))
-        .chain(st.global.iter().map(|g| (g.source, g.id.clone())))
         .collect();
     egui::ScrollArea::vertical()
         .id_salt("mods_browse_scroll")
@@ -1038,7 +882,7 @@ fn browse_tab(app: &mut McApp, ui: &mut Ui, inst: Option<&InstanceConfig>, actio
                             } else if have.contains(&(hit.project.source, hit.project.id.clone())) {
                                 ui.label(RichText::new("✔ Installed").color(pal.accent));
                             } else {
-                                let label = if inst.is_some() { "⬇ Install" } else { "+ Add to global" };
+                                let label = "⬇ Install";
                                 if widgets::accent_button(ui, &pal, label).clicked() {
                                     actions.push(Action::Install(hit.project.clone()));
                                 }

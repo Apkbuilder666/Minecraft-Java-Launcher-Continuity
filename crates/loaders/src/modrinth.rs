@@ -13,6 +13,8 @@ pub(crate) const API: &str = "https://api.modrinth.com/v2";
 pub struct MrHashes {
     #[serde(default)]
     pub sha1: Option<String>,
+    #[serde(default)]
+    pub sha512: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -113,6 +115,14 @@ pub async fn project(l: &Loaders, id: &str) -> Result<MrProject> {
         .join(format!("project-{}.json", key(id)));
     let (p, _): (MrProject, bool) = l.cached_json(&url, &cache).await?;
     Ok(p)
+}
+
+/// One version by id (cached, so a pack can be rebuilt offline).
+pub async fn version(l: &Loaders, id: &str) -> Result<MrVersion> {
+    let url = format!("{API}/version/{id}");
+    let cache = l.cache_dir("modrinth").join(format!("version-{}.json", key(id)));
+    let (v, _): (MrVersion, bool) = l.cached_json(&url, &cache).await?;
+    Ok(v)
 }
 
 /// Prefer the newest release, then beta, then alpha.

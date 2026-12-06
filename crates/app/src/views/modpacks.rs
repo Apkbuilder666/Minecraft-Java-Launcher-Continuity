@@ -303,6 +303,18 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
     let mut actions = Vec::new();
     ui.horizontal(|ui| {
         widgets::pixel_heading(ui, "Modpacks", 16.0);
+        ui.add_space(12.0);
+        let mut install = !app.pack_create.open;
+        if widgets::chip(ui, &pal, &mut install, "📥 Install a modpack").clicked() {
+            app.pack_create.open = false;
+        }
+        let mut create = app.pack_create.open;
+        if widgets::chip(ui, &pal, &mut create, "🛠 Create a modpack").clicked() {
+            app.pack_create.open = true;
+        }
+        if app.pack_create.open {
+            return;
+        }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let busy = app.modpacks_ui.job.is_some();
             if ui
@@ -314,6 +326,10 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
         });
     });
     ui.add_space(10.0);
+    if app.pack_create.open {
+        crate::views::packcreate::show(app, ui);
+        return;
+    }
 
     egui::ScrollArea::vertical()
         .id_salt("modpacks_scroll_1")

@@ -9,7 +9,6 @@ use mclaunch_core::instance::{list_instances, unique_name, InstanceConfig};
 use mclaunch_core::version::load_resolved;
 use mclaunch_core::Progress;
 use mclaunch_launch::{EventSink, ExitInfo, GameEvent, LaunchRequest, LogLine};
-use mclaunch_loaders::mods;
 use tokio::sync::Notify;
 
 use crate::app::{McApp, Screen, ToastKind};
@@ -223,7 +222,6 @@ impl McApp {
         let include_system = self.config.use_system_java;
         let play_skin = self.config.play_skin.trim().to_string();
         let quick_join = QuickJoin::parse(&self.quick_join);
-        let cf_key = self.config.curseforge_key();
         self.config.touch_recent(name);
         self.config.selected_instance = Some(name.to_string());
         self.save_config();
@@ -244,37 +242,6 @@ impl McApp {
                         .installer()
                         .ensure_ready(&inst.version_id, &j.progress)
                         .await?;
-                    if inst.loader.uses_mods_folder() && inst.global_mods {
-                        (j.progress)(Progress::stage("Adding global mods"));
-                        let loaders = mclaunch_loaders::Loaders::new(svc.installer());
-                        let target = mods::Target::for_instance(&svc.paths, &inst);
-                        let rep = mods::sync_global(
-                            &loaders,
-                            cf_key.as_deref(),
-                            &svc.paths,
-                            &target,
-                            &j.progress,
-                        )
-                        .await;
-                        let mut lines = Vec::new();
-                        if !rep.added.is_empty() {
-                            lines.push(format!("Global mods added: {}", rep.added.join(", ")));
-                        }
-                        if !rep.disabled.is_empty() {
-                            lines.push(format!(
-                                "Global mods switched off (now .disabled): {}",
-                                rep.disabled.join(", ")
-                            ));
-                        }
-                        lines.extend(rep.notes.into_iter().map(|n| format!("Global mods: {n}")));
-                        if !lines.is_empty() {
-                            j.backend.apply(move |app| {
-                                for l in lines {
-                                    app.push_log(LogLine::launcher(l));
-                                }
-                            });
-                        }
-                    }
                     if auto_java {
                         let (paths, id) = (svc.paths.clone(), inst.version_id.clone());
                         let required = tokio::task::spawn_blocking(move || {

@@ -9,6 +9,7 @@ pub mod loaders;
 pub mod logs;
 pub mod modpacks;
 pub mod mods;
+pub mod packcreate;
 pub mod play;
 pub mod servers;
 pub mod settings;

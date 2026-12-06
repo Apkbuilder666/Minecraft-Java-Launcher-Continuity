@@ -99,8 +99,6 @@ pub struct InstanceConfig {
     pub gpu: Option<String>,
     /// OpenGL `major.minor` seen in the game log.
     pub gl_version: Option<String>,
-    /// Add the launcher-wide global mods before launching.
-    pub global_mods: bool,
 }
 
 impl Default for InstanceConfig {
@@ -125,7 +123,6 @@ impl Default for InstanceConfig {
             notes: String::new(),
             gpu: None,
             gl_version: None,
-            global_mods: true,
         }
     }
 }

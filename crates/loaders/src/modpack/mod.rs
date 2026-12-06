@@ -17,6 +17,7 @@
 //!
 //! Nothing is ever written into an existing instance.
 
+pub mod create;
 pub mod curseforge;
 mod read;
 mod scan;

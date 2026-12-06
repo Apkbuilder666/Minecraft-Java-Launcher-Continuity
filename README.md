@@ -73,7 +73,6 @@ libraries/  assets/    shared game files
 instances/<name>/      one game directory per instance
   saves/ mods/ resourcepacks/ shaderpacks/ config/ screenshots/
 loaders/               cached loader installers, version lists, mods and modpack files
-global-mods/           global mod list (global.json) and imported global jars
 servers/<name>/        local servers
 integrity/<id>.sha256  SHA-256 manifest per installed version
 logs/                  launcher logs and exported game logs
@@ -138,8 +137,8 @@ OpenGL version and warns if it's too old.
 
 ## Mods
 
-The **Mods** tab manages the mods of one instance, or the **global** mod
-list. Pick the target at the top.
+The **Mods** tab manages the mods of one instance (with Fabric, Quilt,
+Forge or NeoForge). Pick the instance at the top.
 
 - Searching is on **Browse → Mods** (the Mods tab's **Find mods** button
   opens it). It searches Modrinth, or CurseForge with an API key. **Install**
@@ -162,18 +161,38 @@ list. Pick the target at the top.
   moves it to the recycle bin after asking. **Check for updates** looks up
   each jar on Modrinth by checksum. This works for jars from anywhere that
   are also published there. Updating puts the old file in the recycle bin.
-- **Global mods** are added to every instance with a mod loader when it
-  launches (switch off per instance with **Use global mods**). Modrinth and
-  CurseForge entries get the right build for each instance's Minecraft
-  version and loader. Imported jars (kept in `global-mods/`) are only added
-  where their loader and Minecraft version fit. Switching a global mod off
-  or removing it disables its copies (`.disabled`) at the next launch;
-  nothing is deleted. **Apply to instances now** does this immediately.
 - What the launcher installed is recorded in
   `instances/<name>/mclaunch-mods.json`, along with source, project and
   version.
 
 ## Modpacks
+
+### Create a modpack
+
+**Modpacks → Create a modpack** builds a pack file from mods you choose:
+
+1. **Format:** Modrinth `.mrpack`, CurseForge `.zip` (`manifest.json`), or a
+   plain zip of the game folder.
+2. **Details:** name, version, author, summary, the Minecraft version and the
+   loader. The newest loader version is filled in. **Start from an
+   instance** copies an instance's version, loader and enabled mods, and lets
+   you include its `config`, `resourcepacks`, `shaderpacks`, `kubejs`,
+   `defaultconfigs` and `options.txt`.
+3. **Mods:** add them from Modrinth or CurseForge (popular ones are listed
+   first; CurseForge search needs an API key, or add by project ID). The
+   right file for the pack's version and loader is picked, and required
+   dependencies are added too. Remove any with 🗑.
+4. **Create:** choose where to save it.
+
+A `.mrpack` links Modrinth downloads (with SHA-1/SHA-512) and a CurseForge
+pack links CurseForge files. Mods from the other site, and jars from your
+computer, are put inside the pack (`overrides/mods/`). The creator shows
+which mods that applies to; only share packs with mods you're allowed to
+redistribute. A plain zip contains every jar and no metadata: unzip it into
+a `.minecraft` folder. Packs made here install in mclaunch, the Modrinth App,
+the CurseForge app, Prism and other launchers.
+
+### Install a modpack
 
 The **Modpacks** tab (or **Instances → Import modpack…**, or dropping the
 file onto the window) installs a modpack into a **new** instance:
@@ -390,6 +409,7 @@ MCLAUNCH_IT_ROOT=/path/to/root cargo test -p mclaunch -- --ignored apply_with_re
 | `MCLAUNCH_SCREEN` | Start on a tab (`play`, `mods`, `modpacks`, `browse`, `versions`, `servers`, `skins`, `java`, …) |
 | `MCLAUNCH_SCREENSHOT` | Save a PNG of the window after a few seconds, then exit |
 | `MCLAUNCH_CHARACTERS` | Open the Characters gallery at startup (screenshots) |
+| `MCLAUNCH_CREATE_PACK` | Open Modpacks → Create at startup (screenshots) |
 | `MCLAUNCH_AUTOPLAY` | Launch the selected instance at startup (testing) |
 
 ## Architecture

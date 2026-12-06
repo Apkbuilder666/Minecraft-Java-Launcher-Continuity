@@ -242,9 +242,6 @@ fn mods_screen_import_toggle_remove_dialog() {
     h.step(Vec::new());
     assert_eq!(h.app.mods_ui.tab, crate::views::mods::Tab::Browse);
     h.app.screen = Screen::Mods;
-    h.app.mods_ui.target = Some(crate::views::mods::ModsTarget::Global);
     h.step(Vec::new());
-    h.run_until(|app| app.mods_ui.loaded_for == app.mods_ui.target);
-    assert!(h.app.mods_ui.global.is_empty());
-    assert!(!h.find("⟳ Apply to instances now").is_empty(), "global view shown");
+    assert!(h.find("Use global mods").is_empty(), "global mods are gone");
 }

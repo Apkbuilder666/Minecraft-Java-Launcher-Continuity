@@ -1,33 +1,27 @@
 //! Mod management for an instance: search and install from Modrinth or
 //! CurseForge (with required dependencies), import jars from the computer,
-//! list / enable / disable / remove / update installed mods, and a
-//! launcher-wide "global" mod list that is added to every compatible
-//! instance before it launches.
+//! list / enable / disable / remove / update installed mods.
 //!
 //! `mods/` is user data, so the only changes made to existing files there
 //! are renames that never replace anything (`x.jar` <-> `x.jar.disabled`)
 //! and moving a file to the recycle bin when the user removes it.
 //!
 //! What the launcher installed is remembered in `<instance>/mclaunch-mods.json`
-//! (source, project and version), so titles, updates and global mods work.
+//! (source, project and version), so titles and updates work.
 
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
-use futures::StreamExt;
 use mclaunch_core::{InstanceConfig, LauncherPaths, LoaderKind, Progress, ProgressFn};
 use mclaunch_download::{hash, DownloadTask, Downloader};
 use mclaunch_safety::{SafePath, SafetyError};
 use serde::{Deserialize, Serialize};
 
-use crate::modpack::{curseforge::cdn_url, scan_jar, ModMeta, PARALLEL_DOWNLOADS};
+use crate::modpack::{curseforge::cdn_url, scan_jar, PARALLEL_DOWNLOADS};
 use crate::{modrinth, url_encode, LoaderError, Loaders, Result};
 
 /// Per-instance record of launcher-installed mods.
 pub const INDEX_FILE: &str = "mclaunch-mods.json";
-/// Launcher-wide global mods (local jars and the list itself).
-pub const GLOBAL_DIR: &str = "global-mods";
-const GLOBAL_INDEX: &str = "global.json";
 /// How deep required dependencies are followed.
 const MAX_DEPTH: usize = 4;
 
@@ -72,7 +66,7 @@ pub struct ModRecord {
     pub version_id: String,
     pub title: String,
     pub version: String,
-    /// Added from the global mod list.
+    /// Added by the old "global mods" feature (kept so old records load).
     pub global: bool,
     /// Installed as a dependency of another mod.
     pub dependency: bool,
@@ -985,10 +979,9 @@ pub async fn install(
     curseforge_key: Option<&str>,
     project: &ProjectRef,
     target: &Target,
-    global: bool,
     progress: &ProgressFn,
 ) -> Result<InstallReport> {
-    install_inner(l, curseforge_key, project, None, target, global, progress).await
+    install_inner(l, curseforge_key, project, None, target, false, progress).await
 }
 
 /// Install a specific version (from [`list_versions`]) and the required
@@ -1331,286 +1324,6 @@ pub async fn apply_update(l: &Loaders, target: &Target, update: &Update) -> Resu
     save_index(l.safe(), &target.dir, &records)
 }
 
-// ------------------------------------------------------------- global
-
-/// An entry of the global mod list.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct GlobalMod {
-    pub source: Source,
-    /// Project id (Modrinth/CurseForge) or jar file name (local).
-    pub id: String,
-    pub title: String,
-    pub enabled: bool,
-}
-
-#[derive(Debug, Default, Serialize, Deserialize)]
-#[serde(default)]
-struct GlobalIndex {
-    mods: Vec<GlobalMod>,
-}
-
-pub fn global_dir(paths: &LauncherPaths) -> PathBuf {
-    paths.root.join(GLOBAL_DIR)
-}
-
-pub fn load_global(paths: &LauncherPaths) -> Vec<GlobalMod> {
-    std::fs::read(global_dir(paths).join(GLOBAL_INDEX))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<GlobalIndex>(&b).ok())
-        .map(|i| i.mods)
-        .unwrap_or_default()
-}
-
-fn save_global(safe: &SafePath, paths: &LauncherPaths, mods: &[GlobalMod]) -> Result<()> {
-    let json = serde_json::to_vec_pretty(&GlobalIndex {
-        mods: mods.to_vec(),
-    })
-    .map_err(|e| LoaderError::Failed(e.to_string()))?;
-    safe.write(&global_dir(paths).join(GLOBAL_INDEX), &json)?;
-    Ok(())
-}
-
-/// Add a Modrinth/CurseForge project to the global list. `false` if it was
-/// already there.
-pub fn add_global(safe: &SafePath, paths: &LauncherPaths, project: &ProjectRef) -> Result<bool> {
-    let mut list = load_global(paths);
-    if list
-        .iter()
-        .any(|g| g.source == project.source && g.id == project.id)
-    {
-        return Ok(false);
-    }
-    list.push(GlobalMod {
-        source: project.source,
-        id: project.id.clone(),
-        title: project.title.clone(),
-        enabled: true,
-    });
-    save_global(safe, paths, &list)?;
-    Ok(true)
-}
-
-/// Copy jars from the computer into the global list.
-pub fn import_global(
-    safe: &SafePath,
-    paths: &LauncherPaths,
-    files: &[PathBuf],
-) -> Vec<(String, std::result::Result<String, String>)> {
-    let mut list = load_global(paths);
-    let mut out = Vec::new();
-    for f in files {
-        let name = f
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let res = (|| -> std::result::Result<String, String> {
-            if !name.to_ascii_lowercase().ends_with(".jar") {
-                return Err("not a .jar file".into());
-            }
-            let bytes = std::fs::read(f).map_err(|e| e.to_string())?;
-            let meta = scan_jar(&bytes, &name);
-            if meta.loaders.is_empty() {
-                return Err("not a Minecraft mod (no mod metadata in the jar)".into());
-            }
-            match safe.copy_new(f, &global_dir(paths).join(&name)) {
-                Ok(_) | Err(SafetyError::AlreadyExists(_)) => {}
-                Err(e) => return Err(e.to_string()),
-            }
-            let title = meta.name.clone().unwrap_or_else(|| name.clone());
-            if !list.iter().any(|g| g.source == Source::Local && g.id == name) {
-                list.push(GlobalMod {
-                    source: Source::Local,
-                    id: name.clone(),
-                    title: title.clone(),
-                    enabled: true,
-                });
-            }
-            Ok(title)
-        })();
-        out.push((name, res));
-    }
-    if let Err(e) = save_global(safe, paths, &list) {
-        tracing::warn!(error = %e, "could not save the global mod list");
-    }
-    out
-}
-
-pub fn set_global_enabled(
-    safe: &SafePath,
-    paths: &LauncherPaths,
-    source: Source,
-    id: &str,
-    enabled: bool,
-) -> Result<()> {
-    let mut list = load_global(paths);
-    for g in list.iter_mut().filter(|g| g.source == source && g.id == id) {
-        g.enabled = enabled;
-    }
-    save_global(safe, paths, &list)
-}
-
-/// Remove from the global list (a local jar goes to the recycle bin).
-/// Instances keep their copy, disabled at their next launch.
-pub fn remove_global(safe: &SafePath, paths: &LauncherPaths, source: Source, id: &str) -> Result<()> {
-    let mut list = load_global(paths);
-    list.retain(|g| !(g.source == source && g.id == id));
-    if source == Source::Local && mclaunch_safety::is_plain_name(id) {
-        let jar = global_dir(paths).join(id);
-        if jar.is_file() {
-            safe.trash_file(&jar)?;
-        }
-    }
-    save_global(safe, paths, &list)
-}
-
-/// Does a local jar fit the loader and Minecraft version?
-fn jar_fits(meta: &ModMeta, loader: LoaderKind, mc: &str) -> bool {
-    let loader_ok = meta.loaders.contains(&loader)
-        || (loader == LoaderKind::Quilt && meta.loaders.contains(&LoaderKind::Fabric));
-    let exact: Vec<&str> = meta
-        .mc
-        .iter()
-        .filter(|(_, w)| *w >= 3)
-        .map(|(v, _)| v.as_str())
-        .collect();
-    loader_ok && (exact.is_empty() || exact.contains(&mc))
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SyncReport {
-    pub added: Vec<String>,
-    pub disabled: Vec<String>,
-    pub notes: Vec<String>,
-}
-
-/// Bring the global mods into an instance: add the enabled ones that fit
-/// (resolving the right version for its Minecraft and loader), re-enable
-/// ones that were switched back on, and disable copies of global mods that
-/// were removed or switched off. Problems become notes; this never fails
-/// a launch.
-pub async fn sync_global(
-    l: &Loaders,
-    curseforge_key: Option<&str>,
-    paths: &LauncherPaths,
-    target: &Target,
-    progress: &ProgressFn,
-) -> SyncReport {
-    let mut report = SyncReport::default();
-    if !target.loader.uses_mods_folder() {
-        return report;
-    }
-    let globals = load_global(paths);
-    let enabled = |source: Source, id: &str| {
-        globals
-            .iter()
-            .any(|g| g.enabled && g.source == source && g.id == id)
-    };
-    let mods_dir = target.mods_dir();
-
-    // Copies of global mods that were switched off or removed.
-    for r in load_index(&target.dir) {
-        if !r.global || r.dependency {
-            continue;
-        }
-        let id = if r.source == Source::Local { &r.file } else { &r.project_id };
-        let on = enabled(r.source, id);
-        let (file, other) = if on {
-            (format!("{}.disabled", r.file), r.file.clone())
-        } else {
-            (r.file.clone(), format!("{}.disabled", r.file))
-        };
-        if mods_dir.join(&file).is_file() && !mods_dir.join(&other).exists() {
-            match l.safe().rename_sibling(&mods_dir.join(&file), &other) {
-                Ok(_) if !on => report.disabled.push(r.title.clone()),
-                Ok(_) => report.added.push(r.title.clone()),
-                Err(e) => report.notes.push(format!("{}: {e}", r.title)),
-            }
-        }
-    }
-
-    for g in globals.iter().filter(|g| g.enabled) {
-        let records = load_index(&target.dir);
-        let have = records.iter().any(|r| {
-            r.source == g.source
-                && (if g.source == Source::Local { r.file == g.id } else { r.project_id == g.id })
-        });
-        if have {
-            continue;
-        }
-        match g.source {
-            Source::Local => {
-                let jar = global_dir(paths).join(&g.id);
-                let Ok(bytes) = std::fs::read(&jar) else {
-                    report.notes.push(format!("{}: the jar is missing from {GLOBAL_DIR}/", g.title));
-                    continue;
-                };
-                if !jar_fits(&scan_jar(&bytes, &g.id), target.loader, &target.mc) {
-                    continue;
-                }
-                match l.safe().copy_new(&jar, &mods_dir.join(&g.id)) {
-                    Ok(_) | Err(SafetyError::AlreadyExists(_)) => {}
-                    Err(e) => {
-                        report.notes.push(format!("{}: {e}", g.title));
-                        continue;
-                    }
-                }
-                let mut records = records;
-                records.push(ModRecord {
-                    file: g.id.clone(),
-                    source: Source::Local,
-                    title: g.title.clone(),
-                    global: true,
-                    ..Default::default()
-                });
-                if let Err(e) = save_index(l.safe(), &target.dir, &records) {
-                    report.notes.push(e.to_string());
-                }
-                report.added.push(g.title.clone());
-            }
-            source => {
-                let project = ProjectRef {
-                    source,
-                    id: g.id.clone(),
-                    title: g.title.clone(),
-                };
-                match install(l, curseforge_key, &project, target, true, progress).await {
-                    Ok(r) => {
-                        report.added.extend(r.installed);
-                        report.notes.extend(r.notes);
-                    }
-                    Err(LoaderError::Unsupported(_)) => {} // no version for this instance
-                    Err(e) => report.notes.push(format!("{}: {e}", g.title)),
-                }
-            }
-        }
-    }
-    report
-}
-
-/// Sync the global mods into every modded instance that uses them, 4 at a
-/// time ("Apply to instances now").
-pub async fn sync_global_all(
-    l: &Loaders,
-    curseforge_key: Option<&str>,
-    paths: &LauncherPaths,
-    instances: &[InstanceConfig],
-    progress: &ProgressFn,
-) -> Vec<(String, SyncReport)> {
-    let targets: Vec<(String, Target)> = instances
-        .iter()
-        .filter(|i| i.loader.uses_mods_folder() && i.global_mods)
-        .map(|i| (i.name.clone(), Target::for_instance(paths, i)))
-        .collect();
-    futures::stream::iter(targets.into_iter().map(|(name, t)| async move {
-        let report = sync_global(l, curseforge_key, paths, &t, progress).await;
-        (name, report)
-    }))
-    .buffer_unordered(4)
-    .collect()
-    .await
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1679,78 +1392,4 @@ mod tests {
         assert!(dir.join("mods/sodium.jar").is_file());
     }
 
-    #[test]
-    fn global_list() {
-        let r = root();
-        let p = ProjectRef {
-            source: Source::Modrinth,
-            id: "AANobbMI".into(),
-            title: "Sodium".into(),
-        };
-        assert!(add_global(&r.safe, &r.paths, &p).unwrap());
-        assert!(!add_global(&r.safe, &r.paths, &p).unwrap());
-        set_global_enabled(&r.safe, &r.paths, Source::Modrinth, "AANobbMI", false).unwrap();
-        let list = load_global(&r.paths);
-        assert_eq!(list.len(), 1);
-        assert!(!list[0].enabled);
-        remove_global(&r.safe, &r.paths, Source::Modrinth, "AANobbMI").unwrap();
-        assert!(load_global(&r.paths).is_empty());
-    }
-
-    #[tokio::test]
-    async fn sync_local_global_mods() {
-        let r = root();
-        let l = Loaders::new(mclaunch_download::Installer::new(
-            r.paths.clone(),
-            r.safe.clone(),
-            mclaunch_download::Http::new(true).unwrap(),
-            4,
-        ));
-        let gdir = r.safe.root().join("downloads");
-        std::fs::create_dir_all(&gdir).unwrap();
-        std::fs::write(
-            gdir.join("zoom.jar"),
-            jar(r#"{"id": "zoom", "name": "Zoom", "depends": {"minecraft": "1.20.1"}}"#),
-        )
-        .unwrap();
-        std::fs::write(
-            gdir.join("old.jar"),
-            jar(r#"{"id": "old", "name": "Old", "depends": {"minecraft": "1.16.5"}}"#),
-        )
-        .unwrap();
-        let res = import_global(&r.safe, &r.paths, &[gdir.join("zoom.jar"), gdir.join("old.jar")]);
-        assert!(res.iter().all(|(_, r)| r.is_ok()));
-
-        let dir = r.paths.instance_dir("F");
-        std::fs::create_dir_all(dir.join("mods")).unwrap();
-        let t = Target {
-            dir: dir.clone(),
-            loader: LoaderKind::Fabric,
-            mc: "1.20.1".into(),
-        };
-        let noop = mclaunch_core::progress::noop_progress();
-        let rep = sync_global(&l, None, &r.paths, &t, &noop).await;
-        assert_eq!(rep.added, ["Zoom"], "the 1.16.5 mod does not fit");
-        assert!(dir.join("mods/zoom.jar").is_file());
-
-        // Switched off globally: disabled in the instance, not deleted.
-        set_global_enabled(&r.safe, &r.paths, Source::Local, "zoom.jar", false).unwrap();
-        let rep = sync_global(&l, None, &r.paths, &t, &noop).await;
-        assert_eq!(rep.disabled, ["Zoom"]);
-        assert!(dir.join("mods/zoom.jar.disabled").is_file());
-        // And back on.
-        set_global_enabled(&r.safe, &r.paths, Source::Local, "zoom.jar", true).unwrap();
-        sync_global(&l, None, &r.paths, &t, &noop).await;
-        assert!(dir.join("mods/zoom.jar").is_file());
-
-        // Instances with the opt-out or without a mod loader are skipped.
-        let vanilla = Target {
-            loader: LoaderKind::Vanilla,
-            ..t.clone()
-        };
-        assert_eq!(
-            sync_global(&l, None, &r.paths, &vanilla, &noop).await,
-            SyncReport::default()
-        );
-    }
 }

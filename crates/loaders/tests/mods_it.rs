@@ -1,4 +1,4 @@
-//! Mod search / install / update / global sync against the real Modrinth
+//! Mod search / install / update against the real Modrinth
 //! and CurseForge services. Network; ignored by default:
 //! `cargo test -p mclaunch-loaders --test mods_it -- --ignored --test-threads=1`
 
@@ -52,7 +52,7 @@ async fn modrinth_search_and_install_with_dependencies() {
         .iter()
         .find(|h| h.project.title.to_lowercase().starts_with("zoomify"))
         .unwrap_or_else(|| panic!("{hits:?}"));
-    let rep = mods::install(&r.l, None, &hit.project, &t, false, &noop_progress())
+    let rep = mods::install(&r.l, None, &hit.project, &t, &noop_progress())
         .await
         .unwrap();
     eprintln!("{rep:?}");
@@ -62,14 +62,14 @@ async fn modrinth_search_and_install_with_dependencies() {
     assert_eq!(list.len(), rep.installed.len());
     assert!(list.iter().all(|m| m.source() == Source::Modrinth));
     // A second install finds everything present.
-    let again = mods::install(&r.l, None, &hit.project, &t, false, &noop_progress())
+    let again = mods::install(&r.l, None, &hit.project, &t, &noop_progress())
         .await
         .unwrap();
     assert!(again.installed.is_empty());
 
     // Forge instance: no Fabric-only result.
     let forge = target(&r, "Forge", LoaderKind::Forge, "1.20.1");
-    let err = mods::install(&r.l, None, &hit.project, &forge, false, &noop_progress())
+    let err = mods::install(&r.l, None, &hit.project, &forge, &noop_progress())
         .await
         .unwrap_err();
     assert!(err.to_string().contains("no version"), "{err}");
@@ -86,7 +86,7 @@ async fn curseforge_install_by_id_without_key() {
         id: "245755".into(),
         title: String::new(),
     };
-    let rep = mods::install(&r.l, None, &p, &t, false, &noop_progress())
+    let rep = mods::install(&r.l, None, &p, &t, &noop_progress())
         .await
         .unwrap();
     eprintln!("{rep:?}");
@@ -122,29 +122,6 @@ async fn update_an_old_jar() {
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].file, updates[0].to.file_name);
     assert!(!jar.exists(), "old jar went to the recycle bin");
-}
-
-#[tokio::test]
-#[ignore = "network"]
-async fn global_modrinth_mod_follows_each_instance() {
-    let r = root();
-    let p = ProjectRef {
-        source: Source::Modrinth,
-        id: "AANobbMI".into(), // Sodium
-        title: "Sodium".into(),
-    };
-    mods::add_global(&r.safe, &r.paths, &p).unwrap();
-    let fab20 = target(&r, "Fabric 1.20.1", LoaderKind::Fabric, "1.20.1");
-    let fab21 = target(&r, "Fabric 1.21.1", LoaderKind::Fabric, "1.21.1");
-    for t in [&fab20, &fab21] {
-        let rep = mods::sync_global(&r.l, None, &r.paths, t, &noop_progress()).await;
-        eprintln!("{}: {rep:?}", t.mc);
-        assert_eq!(rep.added, ["Sodium"]);
-    }
-    let a = mods::list_installed(&fab20.dir);
-    let b = mods::list_installed(&fab21.dir);
-    assert_ne!(a[0].file, b[0].file, "a different Sodium build for each version");
-    assert!(a[0].record.as_ref().unwrap().global);
 }
 
 #[tokio::test]
