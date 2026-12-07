@@ -375,51 +375,82 @@ pub async fn list_versions(
 
 // ------------------------------------------------------------ install
 
-fn cache_path(l: &Loaders, f: &ModFile) -> PathBuf {
-    let src = match f.project.source {
-        Source::Modrinth => "modrinth",
-        Source::CurseForge => "curseforge",
-        Source::Local => "local",
-    };
-    l.cache_dir("content")
-        .join(src)
-        .join(url_encode(&f.version_id))
-        .join(&f.file_name)
+impl ContentKind {
+    /// Folder name inside `Cached-Downloads/`.
+    pub fn cache_category(self) -> &'static str {
+        match self {
+            ContentKind::ResourcePack => "resourcepack",
+            ContentKind::DataPack => "datapack",
+            ContentKind::ShaderPack => "shaderpack",
+            ContentKind::Modpack => "modpack",
+            ContentKind::Plugin => "plugin",
+        }
+    }
 }
 
-/// Download a version's file into the launcher cache (`loaders/content/`,
-/// so a reinstall works offline) and return its path.
-pub async fn download(l: &Loaders, f: &ModFile, progress: &ProgressFn) -> Result<PathBuf> {
-    let dest = cache_path(l, f);
+/// `Cached-Downloads/<category>/<minecraft>[/<loader>]/<file>`: modpacks and
+/// plugins are also sorted by loader (`fabric`, `paper`, …).
+pub fn cache_path(l: &Loaders, kind: ContentKind, v: &ContentVersion, filter: &ContentFilter) -> PathBuf {
+    let mc = filter
+        .mc
+        .clone()
+        .or_else(|| v.game_versions.first().cloned())
+        .unwrap_or_else(|| "any".into());
+    let loader = match kind {
+        ContentKind::Modpack | ContentKind::Plugin => Some(
+            v.loaders
+                .iter()
+                .find(|l| filter.loaders.iter().any(|w| w.eq_ignore_ascii_case(l)))
+                .or(v.loaders.first())
+                .cloned()
+                .unwrap_or_else(|| "any".into()),
+        ),
+        _ => None,
+    };
+    l.cached_download(kind.cache_category(), &mc, loader.as_deref(), &v.file.file_name)
+}
+
+/// Download a version's file into `Cached-Downloads/` and return its path.
+/// A file already there (with the right checksum/size) is used as it is,
+/// so the same version is never downloaded twice. Progress is reported in
+/// bytes.
+pub async fn download(
+    l: &Loaders,
+    kind: ContentKind,
+    v: &ContentVersion,
+    filter: &ContentFilter,
+    progress: &ProgressFn,
+) -> Result<PathBuf> {
+    let f = &v.file;
+    let dest = cache_path(l, kind, v, filter);
+    let cached_ok = dest.is_file()
+        && (f.sha1.is_some() || f.size.is_some())
+        && mclaunch_download::hash::file_matches(&dest, f.size, f.sha1.as_deref());
+    if cached_ok {
+        progress(Progress::stage(format!("{} is already downloaded", f.file_name)));
+        return Ok(dest);
+    }
     if f.urls.is_empty() {
         return Err(LoaderError::Failed(format!(
             "The author of {} does not allow downloads from other apps. Download it from {} and use Import.",
             f.project.title, f.page
         )));
     }
-    progress(Progress::stage(format!("Downloading {}", f.file_name)));
-    let mut last_err = None;
-    for url in &f.urls {
-        match l.fetch_file(url, &dest, f.sha1.clone()).await {
-            Ok(()) => {
-                if let Some(size) = f.size {
-                    let actual = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
-                    if actual != size {
-                        last_err = Some(LoaderError::Failed(format!(
-                            "{}: expected {size} bytes, got {actual}",
-                            f.file_name
-                        )));
-                        let _ = l.safe().remove_file(&dest);
-                        continue;
-                    }
-                }
-                return Ok(dest);
-            }
-            Err(e) => last_err = Some(e),
-        }
+    let mut task = mclaunch_download::DownloadTask::new(f.urls[0].clone(), &dest)
+        .sha1(f.sha1.clone())
+        .size(f.size);
+    for m in f.urls.iter().skip(1) {
+        task = task.mirror(m.clone());
     }
-    Err(last_err.unwrap_or_else(|| LoaderError::Failed("download failed".into())))
+    let summary = mclaunch_download::Downloader::new(l.http().clone(), l.safe().clone(), 1)
+        .run(vec![task], &format!("Downloading {}", f.file_name), progress)
+        .await;
+    if !summary.is_ok() {
+        return Err(LoaderError::Failed(summary.failure_text()));
+    }
+    Ok(dest)
 }
+
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Added {
@@ -646,7 +677,19 @@ mod tests {
             let vs = list_versions(&l, None, kind, &hits[0].project).await.unwrap();
             let best = pick_best(&vs, &f).unwrap_or_else(|| panic!("{kind:?} {}", hits[0].project.title));
             println!("{kind:?}: {} -> {}", hits[0].project.title, best.file.file_name);
-            let file = download(&l, &best.file, &mclaunch_core::progress::noop_progress()).await.unwrap();
+            let file = download(&l, kind, best, &f, &mclaunch_core::progress::noop_progress()).await.unwrap();
+            let rel = file.strip_prefix(l.paths().cached_downloads_dir()).unwrap().to_string_lossy().into_owned();
+            println!("   cached as Cached-Downloads/{rel}");
+            assert!(rel.starts_with(kind.cache_category()), "{rel}");
+            // a second install of the same version is served from the cache
+            let msgs = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+            let m2 = msgs.clone();
+            let p: ProgressFn = std::sync::Arc::new(move |p: Progress| m2.lock().unwrap().push(p.stage));
+            let again = download(&l, kind, best, &f, &p).await.unwrap();
+            assert_eq!(again, file);
+            if best.file.sha1.is_some() || best.file.size.is_some() {
+                assert!(msgs.lock().unwrap().iter().any(|m| m.contains("already downloaded")), "{kind:?} re-downloaded");
+            }
             if kind != ContentKind::Modpack {
                 validate(kind, &file).unwrap_or_else(|e| panic!("{kind:?}: {e}"));
             }

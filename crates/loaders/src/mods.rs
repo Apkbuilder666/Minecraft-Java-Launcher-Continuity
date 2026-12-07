@@ -148,12 +148,52 @@ fn is_mod_file(name: &str) -> bool {
     lower.ends_with(".jar") || lower.ends_with(".jar.disabled")
 }
 
-/// Every mod jar of an instance (blocking: reads each jar's metadata).
+/// Per-instance cache of what was read from each jar, so listing mods only
+/// opens jars that are new or changed (same size and modified time = same
+/// jar, also after a `.disabled` rename).
+const SCAN_CACHE: &str = "mclaunch-mods-scan.json";
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct ScanEntry {
+    size: u64,
+    mtime: u64,
+    sha1: String,
+    name: Option<String>,
+    version: Option<String>,
+    #[serde(default)]
+    loaders: Vec<LoaderKind>,
+}
+
+fn mtime_secs(meta: &std::fs::Metadata) -> u64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Every mod jar of an instance (blocking: reads new or changed jars).
 pub fn list_installed(instance_dir: &Path) -> Vec<InstalledMod> {
+    list_installed_with(None, instance_dir)
+}
+
+/// Like [`list_installed`], and saves the scan cache through `safe`.
+pub fn list_installed_cached(safe: &SafePath, instance_dir: &Path) -> Vec<InstalledMod> {
+    list_installed_with(Some(safe), instance_dir)
+}
+
+fn list_installed_with(safe: Option<&SafePath>, instance_dir: &Path) -> Vec<InstalledMod> {
     let records = load_index(instance_dir);
     let Ok(entries) = std::fs::read_dir(instance_dir.join("mods")) else {
         return Vec::new();
     };
+    let cache_file = instance_dir.join(SCAN_CACHE);
+    let old: std::collections::HashMap<String, ScanEntry> = std::fs::read(&cache_file)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    let mut new_cache: std::collections::HashMap<String, ScanEntry> = std::collections::HashMap::new();
+    let mut changed = false;
     let mut out: Vec<InstalledMod> = entries
         .flatten()
         .filter(|e| e.path().is_file())
@@ -162,31 +202,58 @@ pub fn list_installed(instance_dir: &Path) -> Vec<InstalledMod> {
             if !is_mod_file(&file) {
                 return None;
             }
-            let bytes = std::fs::read(e.path()).ok()?;
-            let meta = scan_jar(&bytes, base_name(&file));
-            let record = records.iter().find(|r| r.file == base_name(&file)).cloned();
+            let fs_meta = e.metadata().ok()?;
+            let (size, mtime) = (fs_meta.len(), mtime_secs(&fs_meta));
+            let base = base_name(&file).to_string();
+            let scan = match old.get(&base).filter(|c| c.size == size && c.mtime == mtime) {
+                Some(c) => c.clone(),
+                None => {
+                    changed = true;
+                    let bytes = std::fs::read(e.path()).ok()?;
+                    let meta = scan_jar(&bytes, &base);
+                    ScanEntry {
+                        size,
+                        mtime,
+                        sha1: hash::sha1_bytes(&bytes),
+                        name: meta.name,
+                        version: meta.version,
+                        loaders: meta.loaders,
+                    }
+                }
+            };
+            new_cache.insert(base.clone(), scan.clone());
+            let record = records.iter().find(|r| r.file == base).cloned();
             let name = record
                 .as_ref()
                 .map(|r| r.title.clone())
                 .filter(|t| !t.is_empty())
-                .or(meta.name.clone())
-                .unwrap_or_else(|| base_name(&file).trim_end_matches(".jar").to_string());
+                .or(scan.name.clone())
+                .unwrap_or_else(|| base.trim_end_matches(".jar").to_string());
             Some(InstalledMod {
                 enabled: !file.ends_with(".disabled"),
                 name,
-                version: meta
+                version: scan
                     .version
                     .clone()
                     .or_else(|| record.as_ref().map(|r| r.version.clone()))
                     .unwrap_or_default(),
-                loaders: meta.loaders.clone(),
-                sha1: hash::sha1_bytes(&bytes),
-                size: bytes.len() as u64,
+                loaders: scan.loaders.clone(),
+                sha1: scan.sha1.clone(),
+                size,
                 record,
                 file,
             })
         })
         .collect();
+    if let Some(safe) = safe {
+        if changed || new_cache.len() != old.len() {
+            if let Ok(json) = serde_json::to_vec(&new_cache) {
+                if let Err(e) = safe.write(&cache_file, &json) {
+                    tracing::debug!(error = %e, "could not save the mod scan cache");
+                }
+            }
+        }
+    }
     out.sort_by_key(|m| m.name.to_lowercase());
     out
 }
@@ -283,6 +350,7 @@ fn modrinth_loaders(kind: LoaderKind) -> &'static [&'static str] {
         LoaderKind::Quilt => &["quilt", "fabric"],
         LoaderKind::Forge => &["forge"],
         LoaderKind::NeoForge => &["neoforge"],
+        LoaderKind::ModLoader => &["modloader"],
         _ => &[],
     }
 }
@@ -775,6 +843,7 @@ fn loader_from_name(name: &str) -> Option<LoaderKind> {
         "quilt" => LoaderKind::Quilt,
         "forge" => LoaderKind::Forge,
         "neoforge" => LoaderKind::NeoForge,
+        "modloader" => LoaderKind::ModLoader,
         _ => return None,
     })
 }
@@ -961,16 +1030,9 @@ pub struct InstallReport {
     pub notes: Vec<String>,
 }
 
-fn cache_path(l: &Loaders, f: &ModFile) -> PathBuf {
-    let src = match f.project.source {
-        Source::Modrinth => "modrinth",
-        Source::CurseForge => "curseforge",
-        Source::Local => "local",
-    };
-    l.cache_dir("mods")
-        .join(src)
-        .join(url_encode(&f.version_id))
-        .join(&f.file_name)
+/// `Cached-Downloads/mod/<minecraft>/<loader>/<file>`.
+fn cache_path(l: &Loaders, f: &ModFile, target: &Target) -> PathBuf {
+    l.cached_download("mod", &target.mc, Some(target.loader.label()), &f.file_name)
 }
 
 /// Install `project` and its required dependencies into the target.
@@ -1113,7 +1175,7 @@ async fn install_inner(
     let tasks: Vec<DownloadTask> = plan
         .iter()
         .map(|(f, _)| {
-            let mut t = DownloadTask::new(f.urls[0].clone(), cache_path(l, f))
+            let mut t = DownloadTask::new(f.urls[0].clone(), cache_path(l, f, target))
                 .sha1(f.sha1.clone())
                 .size(f.size);
             for m in &f.urls[1..] {
@@ -1154,7 +1216,7 @@ async fn install_inner(
         // Keyless CurseForge lookups only know the file name; use the
         // mod's own name from the jar.
         if f.project.title.is_empty() || f.project.title.ends_with(".jar") {
-            if let Some(name) = std::fs::read(cache_path(l, &f))
+            if let Some(name) = std::fs::read(cache_path(l, &f, target))
                 .ok()
                 .and_then(|b| scan_jar(&b, &f.file_name).name)
             {
@@ -1171,7 +1233,7 @@ async fn install_inner(
             report.already.push(f.project.title.clone());
             continue;
         }
-        match l.safe().copy_new(&cache_path(l, &f), &dest) {
+        match l.safe().copy_new(&cache_path(l, &f, target), &dest) {
             Ok(_) => report.installed.push(f.project.title.clone()),
             Err(SafetyError::AlreadyExists(_)) => report.already.push(f.project.title.clone()),
             Err(e) => return Err(e.into()),
@@ -1277,7 +1339,7 @@ pub async fn check_updates(
 /// disabled mod stays disabled.
 pub async fn apply_update(l: &Loaders, target: &Target, update: &Update) -> Result<()> {
     let f = &update.to;
-    let cache = cache_path(l, f);
+    let cache = cache_path(l, f, target);
     let task = DownloadTask::new(f.urls[0].clone(), &cache)
         .sha1(f.sha1.clone())
         .size(f.size);

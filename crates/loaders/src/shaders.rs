@@ -26,7 +26,7 @@ fn stacks(loader: LoaderKind) -> Vec<(&'static str, Vec<&'static str>)> {
             ("Oculus", vec!["embeddium", "oculus"]),
         ],
         LoaderKind::Forge => vec![("Oculus", vec!["embeddium", "oculus"])],
-        LoaderKind::Vanilla | LoaderKind::OptiFine => Vec::new(),
+        LoaderKind::Vanilla | LoaderKind::OptiFine | LoaderKind::ModLoader => Vec::new(),
     }
 }
 

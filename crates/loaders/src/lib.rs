@@ -7,6 +7,7 @@
 pub mod content;
 pub mod forge;
 pub mod meta;
+pub mod modloader;
 pub mod modpack;
 pub mod modrinth;
 pub mod mods;
@@ -62,6 +63,8 @@ pub enum Software {
     Forge,
     NeoForge,
     OptiFine,
+    /// Risugami's ModLoader (user-imported zip).
+    ModLoader,
     Paper,
     Purpur,
     Folia,
@@ -69,12 +72,13 @@ pub enum Software {
 }
 
 impl Software {
-    pub const ALL: [Software; 9] = [
+    pub const ALL: [Software; 10] = [
         Software::Fabric,
         Software::Quilt,
         Software::Forge,
         Software::NeoForge,
         Software::OptiFine,
+        Software::ModLoader,
         Software::Paper,
         Software::Purpur,
         Software::Folia,
@@ -88,6 +92,7 @@ impl Software {
             Software::Forge => "Forge",
             Software::NeoForge => "NeoForge",
             Software::OptiFine => "OptiFine",
+            Software::ModLoader => "ModLoader",
             Software::Paper => "Paper",
             Software::Purpur => "Purpur",
             Software::Folia => "Folia",
@@ -104,6 +109,7 @@ impl Software {
                 | Software::Forge
                 | Software::NeoForge
                 | Software::OptiFine
+                | Software::ModLoader
         )
     }
 
@@ -115,6 +121,7 @@ impl Software {
             Software::Forge => L::Forge,
             Software::NeoForge => L::NeoForge,
             Software::OptiFine => L::OptiFine,
+            Software::ModLoader => L::ModLoader,
             _ => return None,
         })
     }
@@ -173,6 +180,26 @@ impl Loaders {
 
     pub fn cache_dir(&self, what: &str) -> PathBuf {
         self.paths().loaders_dir().join(what)
+    }
+
+    /// Where a downloaded file is kept in `Cached-Downloads/`:
+    /// `<category>/<minecraft>/<loader>/<file>` (the loader folder is left
+    /// out when `loader` is `None`). Segments are made file-name safe.
+    pub fn cached_download(&self, category: &str, mc: &str, loader: Option<&str>, file: &str) -> PathBuf {
+        let seg = |s: &str| -> String {
+            let s: String = s
+                .trim()
+                .chars()
+                .map(|c| if c.is_alphanumeric() || "._-+ ".contains(c) { c } else { '_' })
+                .collect();
+            let s = s.trim_matches('.').trim().to_string();
+            if s.is_empty() { "unknown".into() } else { s }
+        };
+        let mut p = self.paths().cached_downloads_dir().join(seg(category)).join(seg(mc));
+        if let Some(l) = loader {
+            p = p.join(seg(&l.to_ascii_lowercase()));
+        }
+        p.join(seg(file))
     }
 
     /// GET with an on-disk cache: network when possible (refreshing the
@@ -245,6 +272,7 @@ impl Loaders {
             Software::Forge => forge::versions(self, forge::ForgeFlavor::Forge, mc).await,
             Software::NeoForge => forge::versions(self, forge::ForgeFlavor::NeoForge, mc).await,
             Software::OptiFine => Ok((optifine::imported_for(self.paths(), mc), false)),
+            Software::ModLoader => Ok((modloader::imported_for(self.paths(), mc), false)),
             Software::Paper | Software::Purpur | Software::Folia => {
                 servers::paper_like_versions(self, software, mc).await
             }
@@ -287,6 +315,7 @@ impl Loaders {
                     .ok_or_else(|| LoaderError::Failed("Import the OptiFine jar first".into()))?;
                 optifine::install_vanilla(self, &jar, java, progress).await?
             }
+            Software::ModLoader => modloader::install(self, mc, progress).await?,
             other => {
                 return Err(LoaderError::Unsupported(format!(
                     "{} is server software",

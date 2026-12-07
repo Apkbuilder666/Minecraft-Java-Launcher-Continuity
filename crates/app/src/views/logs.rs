@@ -79,7 +79,8 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
                     ui.selectable_value(&mut app.log_ui.min_level, l, format!("{}+", l.label()));
                 }
             });
-        ui.checkbox(&mut app.log_ui.follow, "Follow");
+        ui.checkbox(&mut app.log_ui.follow, "Follow")
+            .on_hover_text("Keep the newest line in view. Scrolling up turns it off; tick it again to jump to the end.");
         ui.label(widgets::dim(format!("{} lines", app.game_log.len()), &pal));
     });
     ui.add_space(6.0);
@@ -140,10 +141,22 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
         .inner_margin(egui::Margin::same(8))
         .show(ui, |ui| {
             let row_h = ui.text_style_height(&egui::TextStyle::Monospace);
+            // Scrolling up with the wheel/trackpad stops following.
+            let scrolled_up = ui.rect_contains_pointer(ui.max_rect())
+                && ui.input(|i| i.smooth_scroll_delta.y > 0.5 || i.raw_scroll_delta.y > 0.5);
+            if scrolled_up && app.log_ui.follow {
+                app.log_ui.follow = false;
+            }
+            let follow = app.log_ui.follow && !jump;
             let mut area = egui::ScrollArea::both()
                 .id_salt("logs_scroll_1")
-                .auto_shrink([false, false])
-                .stick_to_bottom(app.log_ui.follow);
+                .auto_shrink([false, false]);
+            if follow {
+                // pinned to the newest line: the end of the content (a huge
+                // value would overflow egui's row maths)
+                let row_with_spacing = row_h + ui.spacing().item_spacing.y;
+                area = area.vertical_scroll_offset((lines.len() as f32 * row_with_spacing).max(0.0));
+            }
             if jump {
                 if let Some(row) = crash_row {
                     area = area.vertical_scroll_offset(
@@ -151,7 +164,7 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
                     );
                 }
             }
-            area.show_rows(ui, row_h, lines.len(), |ui, range| {
+            let out = area.show_rows(ui, row_h, lines.len(), |ui, range| {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                 for line in &lines[range] {
                     let text = RichText::new(line.display())
@@ -164,6 +177,11 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
                     }
                 }
             });
+            // Dragging the scrollbar away from the end also stops following.
+            let at_end = out.state.offset.y + out.inner_rect.height() >= out.content_size.y - row_h * 1.5;
+            if follow && !at_end && !lines.is_empty() {
+                app.log_ui.follow = false;
+            }
             if lines.is_empty() {
                 ui.label(widgets::dim(
                     "Game output appears here when you press Play.",

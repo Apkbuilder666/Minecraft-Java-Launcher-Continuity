@@ -43,11 +43,13 @@ pub struct ModsUi {
     pub query: String,
     pub results: Vec<SearchHit>,
     pub searched: bool,
+    /// Source of the shown results.
+    pub results_source: Option<Source>,
     pub searching: bool,
     pub search_error: Option<String>,
     pub cf_id: String,
     /// Project ids being installed.
-    pub installing: HashSet<String>,
+    pub installing: HashMap<String, crate::backend::JobId>,
     /// File waiting for "remove?" confirmation.
     pub confirm_remove: Option<(String, String)>,
     /// The "choose version" window.
@@ -155,10 +157,11 @@ impl Default for ModsUi {
             query: String::new(),
             results: Vec::new(),
             searched: false,
+            results_source: None,
             searching: false,
             search_error: None,
             cf_id: String::new(),
-            installing: HashSet::new(),
+            installing: HashMap::new(),
             confirm_remove: None,
             picker: None,
         }
@@ -182,11 +185,12 @@ impl McApp {
         self.mods_ui.loading = true;
         self.mods_ui.updates.clear();
         let paths = self.services().paths.clone();
+        let safe = self.services().safe.clone();
         let b = self.backend.clone();
         self.backend.spawn(async move {
             let t = target.clone();
             let res = tokio::task::spawn_blocking(move || match &t {
-                ModsTarget::Instance(n) => mods::list_installed(&paths.instance_dir(n)),
+                ModsTarget::Instance(n) => mods::list_installed_cached(&safe, &paths.instance_dir(n)),
             })
             .await;
             b.apply(move |app| {
@@ -202,18 +206,25 @@ impl McApp {
         });
     }
 
+    /// Rename one jar and update the list in place (no rescan).
     fn set_mod_enabled(&mut self, file: String, enabled: bool) {
         let svc = self.services().clone();
-        let res = match self.mods_ui.target.clone() {
-            Some(ModsTarget::Instance(n)) => {
-                mods::set_enabled(&svc.safe, &svc.paths.instance_dir(&n), &file, enabled).map(|_| ())
+        let Some(ModsTarget::Instance(n)) = self.mods_ui.target.clone() else { return };
+        match mods::set_enabled(&svc.safe, &svc.paths.instance_dir(&n), &file, enabled) {
+            Ok(new_name) => {
+                if let Some(m) = self.mods_ui.installed.iter_mut().find(|m| m.file == file) {
+                    m.file = new_name.clone();
+                    m.enabled = enabled;
+                }
+                if let Some(u) = self.mods_ui.updates.remove(&file) {
+                    self.mods_ui.updates.insert(new_name, u);
+                }
             }
-            None => Ok(()),
-        };
-        if let Err(e) = res {
-            self.toast(ToastKind::Error, e.to_string());
+            Err(e) => {
+                self.toast(ToastKind::Error, e.to_string());
+                self.refresh_mods();
+            }
         }
-        self.refresh_mods();
     }
 
     fn remove_mod(&mut self, file: String) {
@@ -269,6 +280,7 @@ impl McApp {
         let (source, query, key) = (self.mods_ui.source, self.mods_ui.query.clone(), self.cf_key());
         self.mods_ui.searching = true;
         self.mods_ui.search_error = None;
+        self.mods_ui.results_source = Some(source);
         let loaders = Loaders::new(self.services().installer());
         let b = self.backend.clone();
         self.backend.spawn(async move {
@@ -295,9 +307,9 @@ impl McApp {
         let ModsTarget::Instance(name) = target;
         let Some(inst) = self.mods_instance(&name) else { return };
         let key = self.cf_key();
-        self.mods_ui.installing.insert(project.id.clone());
+        let install_key = project.id.clone();
         let title = if project.title.is_empty() { project.id.clone() } else { project.title.clone() };
-        self.backend.job(format!("Installing {title}"), move |j| async move {
+        let job = self.backend.job(format!("Installing {title}"), move |j| async move {
             let loaders = Loaders::new(j.services.installer());
             let t = mods::Target::for_instance(&j.services.paths, &inst);
             let res = mods::install(&loaders, key.as_deref(), &project, &t, &j.progress).await;
@@ -317,6 +329,7 @@ impl McApp {
             }
             Ok(JobDone::msg(msg))
         });
+        self.mods_ui.installing.insert(install_key, job);
     }
 
     /// Open the version picker and load every version of the mod.
@@ -382,8 +395,8 @@ impl McApp {
         let title = version.file.project.title.clone();
         let id = version.file.project.id.clone();
         self.mods_ui.picker = None;
-        self.mods_ui.installing.insert(id.clone());
-        self.backend.job(format!("Installing {title} {}", version.file.version), move |j| async move {
+        let install_key = id.clone();
+        let job = self.backend.job(format!("Installing {title} {}", version.file.version), move |j| async move {
             let loaders = Loaders::new(j.services.installer());
             let t = mods::Target { dir, loader, mc };
             let res = mods::install_version(&loaders, key.as_deref(), &version, &t, &j.progress).await;
@@ -401,6 +414,7 @@ impl McApp {
             }
             Ok(JobDone::msg(msg))
         });
+        self.mods_ui.installing.insert(install_key, job);
     }
 
     fn check_mod_updates(&mut self) {
@@ -495,11 +509,19 @@ fn body(app: &mut McApp, ui: &mut Ui, browse_mode: bool) {
     let pal = app.pal;
     let mut actions = Vec::new();
     app.mods_ui.tab = if browse_mode { Tab::Browse } else { Tab::Installed };
-    // Browse → Mods: show popular Modrinth mods before any search
+    // Browse → Mods: show popular mods before any search: Modrinth always,
+    // CurseForge once an API key is set (Settings → Network).
+    let has_key = app.config.curseforge_key().is_some();
+    let can_list = app.mods_ui.source == Source::Modrinth || has_key;
+    let other_source = app.mods_ui.results_source != Some(app.mods_ui.source);
+    if browse_mode && other_source && !app.mods_ui.searching {
+        app.mods_ui.results.clear();
+        app.mods_ui.search_error = None;
+    }
     if browse_mode
-        && !app.mods_ui.searched
+        && (!app.mods_ui.searched || other_source)
         && !app.mods_ui.searching
-        && app.mods_ui.source == Source::Modrinth
+        && can_list
         && app.mods_ui.target.is_some()
     {
         app.search_mods();
@@ -782,6 +804,7 @@ fn installed_tab(app: &mut McApp, ui: &mut Ui, actions: &mut Vec<Action>) {
 fn browse_tab(app: &mut McApp, ui: &mut Ui, inst: Option<&InstanceConfig>, actions: &mut Vec<Action>) {
     let pal = app.pal;
     let has_key = app.config.curseforge_key().is_some();
+    let jobs = &app.jobs;
     let st = &mut app.mods_ui;
     ui.horizontal(|ui| {
         ui.selectable_value(&mut st.source, Source::Modrinth, "Modrinth");
@@ -877,8 +900,8 @@ fn browse_tab(app: &mut McApp, ui: &mut Ui, inst: Option<&InstanceConfig>, actio
                             ui.add(egui::Label::new(widgets::dim(&hit.description, &pal)).truncate());
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if st.installing.contains(&hit.project.id) {
-                                ui.spinner();
+                            if let Some(job) = st.installing.get(&hit.project.id).copied() {
+                                crate::app::job_bar(jobs, &pal, ui, job, 200.0);
                             } else if have.contains(&(hit.project.source, hit.project.id.clone())) {
                                 ui.label(RichText::new("✔ Installed").color(pal.accent));
                             } else {

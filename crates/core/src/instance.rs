@@ -32,16 +32,20 @@ pub enum LoaderKind {
     Forge,
     NeoForge,
     OptiFine,
+    /// Risugami's ModLoader (Alpha 1.2 – 1.6.x, a patched game jar).
+    #[serde(rename = "modloader")]
+    ModLoader,
 }
 
 impl LoaderKind {
-    pub const ALL: [LoaderKind; 6] = [
+    pub const ALL: [LoaderKind; 7] = [
         LoaderKind::Vanilla,
         LoaderKind::Fabric,
         LoaderKind::Quilt,
         LoaderKind::Forge,
         LoaderKind::NeoForge,
         LoaderKind::OptiFine,
+        LoaderKind::ModLoader,
     ];
 
     pub fn label(self) -> &'static str {
@@ -52,6 +56,7 @@ impl LoaderKind {
             LoaderKind::Forge => "Forge",
             LoaderKind::NeoForge => "NeoForge",
             LoaderKind::OptiFine => "OptiFine",
+            LoaderKind::ModLoader => "ModLoader",
         }
     }
 

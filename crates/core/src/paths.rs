@@ -46,6 +46,7 @@ impl LauncherPaths {
             self.logs_dir(),
             self.cache_dir(),
             self.skins_dir(),
+            self.cached_downloads_dir(),
         ] {
             std::fs::create_dir_all(dir)?;
         }
@@ -135,6 +136,12 @@ impl LauncherPaths {
     }
     pub fn skins_dir(&self) -> PathBuf {
         self.root.join("skins")
+    }
+    /// Downloaded mods, modpacks, packs and plugins, kept so the same file
+    /// is never downloaded twice:
+    /// `Cached-Downloads/<category>/<minecraft>/<loader>/<file>`.
+    pub fn cached_downloads_dir(&self) -> PathBuf {
+        self.root.join("Cached-Downloads")
     }
 
     /// Path of a file relative to the root, with `/` separators (used in the

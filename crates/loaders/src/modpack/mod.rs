@@ -248,21 +248,22 @@ fn join_rel(dir: &Path, rel: &str) -> PathBuf {
     p
 }
 
-/// File-name-safe cache key.
-fn key(s: &str) -> String {
-    s.chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '.' || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
-}
 
-fn files_cache(l: &Loaders) -> PathBuf {
-    l.cache_dir("modpacks").join("files")
+/// Where a pack's file is kept in `Cached-Downloads/`, by type: mods in
+/// `mod/<minecraft>/<loader>/`, packs in `resourcepack/<minecraft>/` etc.,
+/// so they are shared with mods and packs installed on their own.
+fn pack_cache(l: &Loaders, pack: &PackInfo, dest: Option<&str>, file_name: &str) -> PathBuf {
+    let folder = dest.and_then(|d| d.split('/').next()).unwrap_or("mods");
+    let category = match folder {
+        "mods" => "mod",
+        "resourcepacks" => "resourcepack",
+        "shaderpacks" => "shaderpack",
+        "datapacks" => "datapack",
+        _ => "modpack-file",
+    };
+    let mc = pack.mc_version.as_deref().unwrap_or("unknown");
+    let loader = (category == "mod").then(|| pack.loader.label());
+    l.cached_download(category, mc, loader, file_name)
 }
 
 /// Turn the pack's file list into downloads: CurseForge lookups and, for
@@ -273,25 +274,19 @@ pub async fn plan(
     curseforge_key: Option<&str>,
     progress: &ProgressFn,
 ) -> Result<Plan> {
-    let cache = files_cache(l);
     let mut plan = Plan {
         manual: pack.manual.clone(),
         ..Default::default()
     };
     for f in &pack.files {
         let file_name = f.path.rsplit('/').next().unwrap_or(&f.path).to_string();
-        let dir = f
-            .sha1
-            .clone()
-            .or_else(|| f.sha512.as_ref().map(|s| s.chars().take(40).collect()))
-            .unwrap_or_else(|| key(&f.path));
         plan.downloads.push(Planned {
             label: file_name.clone(),
             urls: f.urls.clone(),
             sha1: f.sha1.clone(),
             sha512: f.sha512.clone(),
             size: f.size,
-            cache: cache.join(dir).join(&file_name),
+            cache: pack_cache(l, pack, Some(&f.path), &file_name),
             dest: Some(f.path.clone()),
             file_name,
             page: None,
@@ -309,12 +304,17 @@ pub async fn plan(
         for r in res.files {
             match r.url.clone() {
                 Some(url) => plan.downloads.push(Planned {
+                    cache: pack_cache(
+                        l,
+                        pack,
+                        r.folder().map(|f| format!("{f}/{}", r.file_name)).as_deref(),
+                        &r.file_name,
+                    ),
                     label: r.display_name(),
                     urls: std::iter::once(url).chain(r.mirrors.clone()).collect(),
                     sha1: r.sha1.clone(),
                     sha512: None,
                     size: r.size,
-                    cache: cache.join(format!("cf-{}", r.file_id)).join(&r.file_name),
                     dest: r.folder().map(|f| format!("{f}/{}", r.file_name)),
                     file_name: r.file_name.clone(),
                     page: Some(r.page.clone()),
@@ -425,7 +425,7 @@ async fn add_missing_deps(
                     sha1: file.hashes.sha1.clone(),
                     sha512: None,
                     size: file.size,
-                    cache: l.cache_dir("modrinth").join("files").join(&file.filename),
+                    cache: pack_cache(l, pack, Some("mods/"), &file.filename),
                     dest: Some(format!("mods/{}", file.filename)),
                     file_name: file.filename.clone(),
                     page: None,

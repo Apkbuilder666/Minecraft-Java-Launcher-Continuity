@@ -1,7 +1,7 @@
 //! Browse: resource packs, data packs, shader packs, modpacks and server
 //! plugins from Modrinth or CurseForge, or imported from the computer.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Align, Layout, RichText, Ui};
@@ -45,7 +45,8 @@ pub struct ContentUi {
     server: Option<String>,
     cf_project: String,
     versions: Option<VersionsDialog>,
-    installing: HashSet<String>,
+    /// Projects being installed, with their job (for the progress bar).
+    installing: HashMap<String, crate::backend::JobId>,
     installed: Vec<LocalItem>,
     installed_dir: Option<PathBuf>,
     confirm_remove: Option<PathBuf>,
@@ -70,7 +71,7 @@ impl Default for ContentUi {
             server: None,
             cf_project: String::new(),
             versions: None,
-            installing: HashSet::new(),
+            installing: HashMap::new(),
             installed: Vec::new(),
             installed_dir: None,
             confirm_remove: None,
@@ -335,13 +336,14 @@ impl McApp {
         let filter = self.content_filter(&t);
         let key = self.config.curseforge_key();
         let id = format!("{:?}:{}", project.source, project.id);
-        if !self.content_ui.installing.insert(id.clone()) {
+        if self.content_ui.installing.contains_key(&id) {
             return;
         }
         let title = if project.title.is_empty() { project.id.clone() } else { project.title.clone() };
         let dir = t.dir.clone();
         let label = t.label.clone();
-        self.backend.job(format!("Installing {title}"), move |j| async move {
+        let id_for_map = id.clone();
+        let job = self.backend.job(format!("Installing {title}"), move |j| async move {
             let res: anyhow::Result<(PathBuf, ContentVersion)> = async {
                 let l = Loaders::new(j.services.installer());
                 let v = match version {
@@ -357,7 +359,7 @@ impl McApp {
                         })?
                     }
                 };
-                let path = content::download(&l, &v.file, &j.progress).await?;
+                let path = content::download(&l, kind, &v, &filter, &j.progress).await?;
                 Ok((path, v))
             }
             .await;
@@ -382,6 +384,7 @@ impl McApp {
             };
             Ok(JobDone::msg(msg).then(|app| app.content_ui.installed_dir = None))
         });
+        self.content_ui.installing.insert(id_for_map, job);
     }
 
     fn content_pick_files(&mut self) {
@@ -536,7 +539,12 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
         app.content_filter(&target)
     );
     let stale = app.content_ui.shown_for.as_deref() != Some(key.as_str());
-    if !app.content_ui.searching && (search || (stale && app.content_ui.source == Source::Modrinth)) {
+    let can_list = app.content_ui.source == Source::Modrinth || app.config.curseforge_key().is_some();
+    if stale && !app.content_ui.searching && app.content_ui.shown_for.is_some() {
+        // a different kind/source/target: drop results that no longer apply
+        app.content_ui.results.clear();
+    }
+    if !app.content_ui.searching && (search || (stale && can_list)) {
         app.content_search(&target);
     }
     if app.content_ui.source == Source::CurseForge {
@@ -738,8 +746,8 @@ fn results(app: &mut McApp, ui: &mut Ui, target: &Target) {
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let id = format!("{:?}:{}", hit.project.source, hit.project.id);
-                        if app.content_ui.installing.contains(&id) {
-                            ui.spinner();
+                        if let Some(job) = app.content_ui.installing.get(&id).copied() {
+                            app.job_bar(ui, job, 210.0);
                         } else if ui
                             .add_enabled(!blocked, egui::Button::new(if app.content_ui.kind == ContentKind::Modpack { "⬇ Install pack" } else { "⬇ Install" }))
                             .clicked()

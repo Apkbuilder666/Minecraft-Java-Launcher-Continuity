@@ -311,7 +311,8 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
     // popular mods for the pack's version + loader
     let st = &app.pack_create;
     let want = (st.source, st.mc.clone(), st.loader, st.query.clone());
-    if st.source == Source::Modrinth && !st.searching && !st.mc.is_empty() && st.searched_for.as_ref().is_none_or(|s| s.0 != want.0 || s.1 != want.1 || s.2 != want.2) {
+    let can_list = st.source == Source::Modrinth || app.config.curseforge_key().is_some();
+    if can_list && !st.searching && !st.mc.is_empty() && st.searched_for.as_ref().is_none_or(|s| s.0 != want.0 || s.1 != want.1 || s.2 != want.2) {
         app.pack_search();
     }
 

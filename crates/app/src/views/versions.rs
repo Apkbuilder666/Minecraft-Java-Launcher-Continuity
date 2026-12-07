@@ -20,6 +20,7 @@ enum Action {
     Verify(String),
     Repair(String),
     Refresh,
+    RepairAll,
 }
 
 fn kind_color(app: &McApp, kind: Option<&VersionType>) -> egui::Color32 {
@@ -41,6 +42,14 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui.button("⟳ Refresh list").clicked() {
                 actions.push(Action::Refresh);
+            }
+            let busy = !app.busy_versions.is_empty();
+            if ui
+                .add_enabled(!busy && !app.installed.is_empty(), egui::Button::new("🛠 Check & repair all"))
+                .on_hover_text("Verify every installed version one at a time and repair the ones with missing or broken files")
+                .clicked()
+            {
+                actions.push(Action::RepairAll);
             }
             if let Some(m) = &app.manifest {
                 let src = match app.manifest_source {
@@ -182,10 +191,19 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
                                 return;
                             }
                             if installed || partial {
-                                if ui.button("Repair").clicked() {
+                                if ui
+                                    .button("Repair")
+                                    .on_hover_text("Repairs this version, the version it's built on, and the loader versions built on it, one at a time")
+                                    .clicked()
+                                {
                                     actions.push(Action::Repair(row.id.clone()));
                                 }
-                                if installed && ui.button("Verify").clicked() {
+                                if installed
+                                    && ui
+                                        .button("Verify")
+                                        .on_hover_text("Checks this version and its related versions (base / loader versions)")
+                                        .clicked()
+                                {
                                     actions.push(Action::Verify(row.id.clone()));
                                 }
                             } else if ui.button("⬇ Download").clicked() {
@@ -222,6 +240,7 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
             Action::Install(id) => app.install_version(id),
             Action::Verify(id) => app.verify_version(id),
             Action::Repair(id) => app.repair_version(id),
+            Action::RepairAll => app.repair_all_versions(),
             Action::Refresh => app.refresh_manifest(true),
         }
     }

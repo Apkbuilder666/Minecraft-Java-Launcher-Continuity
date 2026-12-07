@@ -72,7 +72,8 @@ versions/<id>/         version JSONs and client jars
 libraries/  assets/    shared game files
 instances/<name>/      one game directory per instance
   saves/ mods/ resourcepacks/ shaderpacks/ config/ screenshots/
-loaders/               cached loader installers, version lists, mods and modpack files
+loaders/               cached loader installers, version lists, imported OptiFine / ModLoader
+Cached-Downloads/      every downloaded mod, modpack, pack and plugin (see below)
 servers/<name>/        local servers
 integrity/<id>.sha256  SHA-256 manifest per installed version
 logs/                  launcher logs and exported game logs
@@ -99,6 +100,12 @@ mclaunch records a SHA-256 of every file in `integrity/<id>.sha256`.
 - **Verify** re-hashes everything and reports OK / missing / corrupt.
 - **Repair** re-downloads only the missing or corrupt files, then re-verifies
   with SHA-256.
+- Both work on the whole **version family**, one version at a time: Verify or
+  Repair on `26.3` also checks the loader versions built on it
+  (`26.3-fabric…`, `26.3-forge…`), and on a loader version also checks the
+  base version underneath.
+- **Check & repair all** (Versions tab) goes through every installed version,
+  base versions first, and repairs the ones that need it, one at a time.
 - In **offline mode** (Settings) the network is never used. A version
   launches if its SHA-256 check passes.
 
@@ -113,6 +120,19 @@ installs them into a new instance (or the selected one):
 | Forge 1.12.2+, NeoForge | official installer, run headless (`--installClient`) |
 | Forge ≤ 1.12.1 | version JSON and universal jar from the installer |
 | OptiFine | you import the jar (its licence forbids redistribution) |
+| Risugami's ModLoader (Alpha 1.2 – 1.6.x) | you import the zip; mclaunch builds `<mc>-ModLoader` (see below) |
+
+**Risugami's ModLoader** isn't on Modrinth or CurseForge, so you get the zip for
+your Minecraft version yourself (archived copies exist, e.g. on
+[MCArchive](https://mcarchive.net/mods/modloader)) and import or drop it on the
+Loaders tab. Its Minecraft version is read from `ModLoader.class`. Installing
+builds `versions/<mc>-ModLoader/`: the vanilla jar with ModLoader merged in and
+`META-INF/` removed, pinned by SHA-1 so Verify/Repair keep it. The game starts
+through a tiny launcher class (`mclaunch.LegacyLaunch`, source in
+`crates/loaders/java/`) instead of LaunchWrapper, because ModLoader can't read
+LaunchWrapper's `jar:` class locations. Mods go in the instance's `mods/` folder,
+and Browse → Mods filters Modrinth by its `modloader` loader. The Minecraft
+version list on the Loaders tab includes Beta and Alpha versions for this.
 
 Installers and version lists are cached in `loaders/`, so reinstalling works
 offline. Forge is funded by ads on its download page; please consider
@@ -157,7 +177,9 @@ Forge or NeoForge). Pick the instance at the top.
 - **Import from computer…** (or dropping `.jar` files on the Mods screen)
   adds jars after checking they contain mod metadata.
 - **Installed** lists every jar with its name and version (read from the
-  jar). The switch disables a mod by renaming it to `.jar.disabled`, and 🗑
+  jar). The switch disables a mod by renaming it to `.jar.disabled` (instantly: only
+  that file changes, and what was read from each jar is cached in
+  `mclaunch-mods-scan.json`, so even big packs list quickly), and 🗑
   moves it to the recycle bin after asking. **Check for updates** looks up
   each jar on Modrinth by checksum. This works for jars from anywhere that
   are also published there. Updating puts the old file in the recycle bin.
@@ -247,10 +269,12 @@ Nothing comes from anywhere else.
 
 - With **Only show what fits** ticked, search results and the version that
   **Install** picks match the target. **Versions…** lists every version.
-- Popular Modrinth results show as soon as you open a kind. CurseForge search
-  needs an API key (Settings → Network); without one, install by **project
-  ID** (shown on the project's CurseForge page).
-- Files are checked (SHA-1 and size) and cached in `loaders/content/`.
+- Popular results show as soon as you open a kind: Modrinth always, and
+  CurseForge too once a working API key is set (Settings → Network). Without
+  a key, CurseForge installs work by **project ID** (shown on the project's
+  CurseForge page).
+- Installing shows a progress bar on the result (percent and MB downloaded).
+- Files are checked (SHA-1 and size) and kept in `Cached-Downloads/`.
   Imported files are checked too (a resource pack needs `pack.mcmeta`, a
   data pack also `data/`, a shader pack `shaders/`, a plugin `plugin.yml`).
 - The **Installed** list shows what is in the target folder. 🗑 moves a file
@@ -258,6 +282,24 @@ Nothing comes from anywhere else.
 - Shader packs need Iris/Oculus or OptiFine. On a modded instance without
   them, **Install shader support** adds Iris + Sodium (or Oculus + Embeddium)
   from Modrinth.
+
+## Cached-Downloads
+
+Every mod, modpack, resource pack, data pack, shader pack and plugin the
+launcher downloads (on its own or as part of a modpack) is kept, so the same
+file is never downloaded twice. Installing it again, into another instance or
+after removing it, copies the cached file (after checking its SHA-1/size).
+Only a different version downloads again.
+
+```
+Cached-Downloads/
+  mod/<minecraft>/<loader>/sodium-fabric-0.5.13+mc1.20.1.jar
+  modpack/<minecraft>/<loader>/Fabulously.Optimized-5.2.8.mrpack
+  plugin/<minecraft>/<paper|spigot|folia|…>/veinminer-paper-2.4.2.jar
+  resourcepack/<minecraft>/…   datapack/<minecraft>/…   shaderpack/<minecraft>/…
+```
+
+You can delete the folder (or parts of it) any time to free space.
 
 ## Skins: 3D skin editor
 
@@ -391,6 +433,7 @@ cargo test -p mclaunch-download -- --ignored
 cargo test -p mclaunch -- --ignored temurin   # downloads real Temurin builds
 cargo test -p mclaunch-loaders -- --ignored live_search_each_kind   # Browse: search + install each kind
 MCLAUNCH_IT_ROOT=/path/to/root cargo test -p mclaunch -- --ignored apply_with_real_jars   # skin pack vs real jars
+MCLAUNCH_IT_ROOT=/path/to/root MCLAUNCH_IT_MODLOADER="/path/ModLoader 1.5.2.zip" cargo test -p mclaunch-loaders -- --ignored live_install_real_modloader
 ```
 
 - The launch matrix covers rd-132211, a1.2.6, b1.7.3, 1.5.2, 1.8.9, 1.12.2,

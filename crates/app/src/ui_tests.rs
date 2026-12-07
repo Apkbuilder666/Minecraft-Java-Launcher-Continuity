@@ -245,3 +245,52 @@ fn mods_screen_import_toggle_remove_dialog() {
     h.step(Vec::new());
     assert!(h.find("Use global mods").is_empty(), "global mods are gone");
 }
+
+#[test]
+fn version_family_and_logs_follow() {
+    use mclaunch_download::install::InstalledVersion;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = Harness::new(dir.path(), &["Alpha"]);
+    let v = |id: &str, parent: Option<&str>| InstalledVersion {
+        id: id.into(),
+        inherits_from: parent.map(Into::into),
+        kind: None,
+        has_integrity: true,
+    };
+    h.app.installed = vec![
+        v("1.20.1", None),
+        v("1.20.1-forge-47.2.0", Some("1.20.1")),
+        v("fabric-loader-0.16.5-1.20.1", Some("1.20.1")),
+        v("1.20.1-OptiFine_HD_U_I6", Some("1.20.1")),
+        v("1.21", None),
+        v("fabric-loader-0.16.5-1.21", Some("1.21")),
+    ];
+    // vanilla: itself first, then every loader version built on it
+    let fam = h.app.version_family("1.20.1");
+    assert_eq!(fam[0], "1.20.1");
+    assert_eq!(fam.len(), 4);
+    assert!(!fam.iter().any(|f| f.contains("1.21")));
+    // a loader version: its base first, then itself (not its siblings)
+    assert_eq!(h.app.version_family("1.20.1-forge-47.2.0"), ["1.20.1", "1.20.1-forge-47.2.0"]);
+    assert_eq!(h.app.version_family("1.21"), ["1.21", "fabric-loader-0.16.5-1.21"]);
+
+    // Logs: a long log with Follow on renders without panicking and
+    // scrolling up turns Follow off.
+    for i in 0..2000 {
+        h.app.push_log(mclaunch_launch::LogLine::launcher(format!("line {i}")));
+    }
+    h.app.screen = Screen::Logs;
+    assert!(h.app.log_ui.follow);
+    h.step(Vec::new());
+    h.step(Vec::new());
+    assert!(h.app.log_ui.follow);
+    let center = egui::pos2(600.0, 400.0);
+    h.step(vec![egui::Event::PointerMoved(center)]);
+    h.step(vec![egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, 300.0),
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    h.step(Vec::new());
+    assert!(!h.app.log_ui.follow, "scrolling up stops following");
+}

@@ -1,5 +1,6 @@
 //! Loaders: compatibility matrix for a Minecraft version and installers for
-//! Fabric, Quilt, Forge, NeoForge and OptiFine (user-imported).
+//! Fabric, Quilt, Forge, NeoForge, and OptiFine and Risugami's ModLoader
+//! (both user-imported).
 
 use std::collections::HashMap;
 
@@ -164,6 +165,35 @@ impl McApp {
         });
     }
 
+    /// Ask for a ModLoader zip and import it.
+    pub fn pick_modloader(&mut self) {
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_title("Import Risugami's ModLoader")
+            .add_filter("ModLoader zip", &["zip", "jar"])
+            .pick_file();
+        let b = self.backend.clone();
+        self.backend.spawn(async move {
+            if let Some(file) = dialog.await {
+                let path = file.path().to_path_buf();
+                b.apply(move |app| app.import_modloader(path));
+            }
+        });
+    }
+
+    pub fn import_modloader(&mut self, path: std::path::PathBuf) {
+        let svc = self.services().clone();
+        match mclaunch_loaders::modloader::import(&svc.paths, &svc.safe, &path) {
+            Ok(info) => {
+                self.toast(ToastKind::Success, format!("Imported ModLoader for Minecraft {}", info.mc));
+                self.loaders_ui.mc = info.mc.clone();
+                self.loaders_ui.chosen.insert(Software::ModLoader, info.mc.clone());
+                self.refresh_matrix(info.mc);
+                self.screen = Screen::Loaders;
+            }
+            Err(e) => self.toast(ToastKind::Error, e.to_string()),
+        }
+    }
+
     pub fn import_optifine(&mut self, path: std::path::PathBuf) {
         let svc = self.services().clone();
         match mclaunch_loaders::optifine::import(&svc.paths, &svc.safe, &path) {
@@ -235,6 +265,7 @@ enum Action {
     Refresh(String),
     Install(Software, String),
     ImportOptiFine,
+    ImportModLoader,
     AddOptiFineToMods,
     OpenUrl(&'static str),
     Servers,
@@ -261,6 +292,13 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
             if ui.button("📦 Import OptiFine jar…").clicked() {
                 actions.push(Action::ImportOptiFine);
             }
+            if ui
+                .button("📦 Import ModLoader zip…")
+                .on_hover_text("Risugami's ModLoader for Minecraft Alpha 1.2 – 1.6.x")
+                .clicked()
+            {
+                actions.push(Action::ImportModLoader);
+            }
         });
     });
     ui.add_space(8.0);
@@ -277,6 +315,16 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
             .show_ui(ui, |ui| {
                 if let Some(m) = &app.manifest {
                     for e in m.versions.iter().filter(|e| e.kind == VersionType::Release) {
+                        ui.selectable_value(&mut mc, e.id.clone(), &e.id);
+                    }
+                    // old versions (ModLoader territory)
+                    ui.separator();
+                    ui.label(widgets::dim("Beta and Alpha", &pal));
+                    for e in m
+                        .versions
+                        .iter()
+                        .filter(|e| matches!(e.kind, VersionType::OldBeta | VersionType::OldAlpha))
+                    {
                         ui.selectable_value(&mut mc, e.id.clone(), &e.id);
                     }
                 }
@@ -307,6 +355,11 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
     ui.add_space(10.0);
 
     let mc = app.loaders_ui.mc.clone();
+    let modloader_supported = app
+        .manifest
+        .as_ref()
+        .and_then(|m| m.versions.iter().find(|e| e.id == mc))
+        .is_some_and(|e| mclaunch_loaders::modloader::supported_release(&e.release_time));
     egui::ScrollArea::vertical()
         .id_salt("loaders_scroll_1").auto_shrink([false, false]).show(ui, |ui| {
         widgets::card(ui, &pal, |ui| {
@@ -345,6 +398,12 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
                                     if v.is_empty() {
                                         if s == Software::OptiFine {
                                             ui.label(widgets::dim("import the jar", &pal));
+                                        } else if s == Software::ModLoader {
+                                            if modloader_supported {
+                                                ui.label(widgets::dim("import the zip", &pal));
+                                            } else {
+                                                ui.label(RichText::new("✖ Alpha 1.2 – 1.6 only").color(pal.dim));
+                                            }
                                         } else {
                                             ui.label(RichText::new("✖ not available").color(pal.dim));
                                         }
@@ -432,6 +491,15 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
             });
             ui.horizontal_wrapped(|ui| {
                 ui.label(widgets::dim(
+                    "Risugami's ModLoader (Minecraft Alpha 1.2 – 1.6.x) isn't on Modrinth or CurseForge: get the zip for your Minecraft version yourself, then import or drop it here. mclaunch builds a \"<version>-ModLoader\" version with it; mods go in the instance's mods/ folder. Archived copies:",
+                    &pal,
+                ));
+                if ui.link("ModLoader on MCArchive").clicked() {
+                    actions.push(Action::OpenUrl("https://mcarchive.net/mods/modloader"));
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label(widgets::dim(
                     "Forge is funded by ads on its download page; if you use it a lot, consider supporting the project:",
                     &pal,
                 ));
@@ -454,6 +522,7 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
                 app.install_loader(s, mc, v);
             }
             Action::ImportOptiFine => app.pick_optifine(),
+            Action::ImportModLoader => app.pick_modloader(),
             Action::AddOptiFineToMods => {
                 let mc = app.loaders_ui.mc.clone();
                 let edition = app

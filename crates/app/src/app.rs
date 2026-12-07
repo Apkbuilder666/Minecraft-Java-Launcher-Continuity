@@ -517,49 +517,170 @@ impl McApp {
             });
     }
 
-    pub fn verify_version(&mut self, id: String) {
-        if !self.busy_versions.insert(id.clone()) {
-            return;
+    /// `id`, the versions it is built on (`26.3` under `26.3-fabric`) and
+    /// every installed version built on it (`26.3-fabric`, `26.3-forge`, …),
+    /// base versions first.
+    pub fn version_family(&self, id: &str) -> Vec<String> {
+        let parent = |v: &str| {
+            self.installed
+                .iter()
+                .find(|i| i.id == v)
+                .and_then(|i| i.inherits_from.clone())
+        };
+        let chain = |v: &str| {
+            let mut c = vec![v.to_string()];
+            while let Some(p) = parent(c.last().expect("non-empty")) {
+                if c.contains(&p) || c.len() > 8 {
+                    break;
+                }
+                c.push(p);
+            }
+            c
+        };
+        let mut family: Vec<(usize, String)> = Vec::new();
+        for (depth, v) in chain(id).into_iter().rev().enumerate() {
+            family.push((depth, v));
         }
-        self.backend
-            .job(format!("Verifying {id}"), move |j| async move {
-                let res = j.services.installer().verify(&id, &j.progress).await;
-                let id2 = id.clone();
-                j.backend.apply(move |app| {
-                    app.busy_versions.remove(&id2);
-                });
-                let report = res?;
-                let msg = format!("{id}: {}", report.summary());
-                Ok(JobDone::msg(msg).then(move |app| {
-                    if !report.is_ok() {
-                        app.toast(
-                            ToastKind::Error,
-                            format!("{}: press Repair to fix it", report.version),
-                        );
-                    }
-                    app.reports.insert(id, report);
-                }))
-            });
+        for v in &self.installed {
+            let c = chain(&v.id);
+            if c.len() > 1 && c[1..].iter().any(|x| x == id) && !family.iter().any(|(_, f)| f == &v.id) {
+                family.push((c.len() - 1, v.id.clone()));
+            }
+        }
+        family.sort_by_key(|(d, _)| *d);
+        family.into_iter().map(|(_, v)| v).collect()
+    }
+
+    /// Verify (or repair) `id` and its family, one version at a time.
+    pub fn verify_version(&mut self, id: String) {
+        let ids = self.version_family(&id);
+        self.check_versions(ids, false, format!("Verifying {id}"));
     }
 
     pub fn repair_version(&mut self, id: String) {
-        if !self.busy_versions.insert(id.clone()) {
+        let ids = self.version_family(&id);
+        self.check_versions(ids, true, format!("Repairing {id}"));
+    }
+
+    /// Versions page: check every installed version and repair the ones
+    /// that need it, one at a time (base versions first).
+    pub fn repair_all_versions(&mut self) {
+        let mut ids: Vec<(usize, String)> = self
+            .installed
+            .iter()
+            .map(|v| (self.version_family(&v.id).iter().position(|x| x == &v.id).unwrap_or(0), v.id.clone()))
+            .collect();
+        ids.sort();
+        let ids: Vec<String> = ids.into_iter().map(|(_, v)| v).collect();
+        if ids.is_empty() {
+            self.toast(ToastKind::Info, "No versions are installed yet");
             return;
         }
-        self.backend
-            .job(format!("Repairing {id}"), move |j| async move {
-                let res = j.services.installer().repair(&id, &j.progress).await;
-                let id2 = id.clone();
-                j.backend.apply(move |app| {
-                    app.busy_versions.remove(&id2);
-                    app.refresh_installed();
+        self.check_versions(ids, true, "Checking all versions".into());
+    }
+
+    /// Run verify (or repair when `repair`) over `ids`, strictly one after
+    /// the other, in one job. Versions already busy are skipped.
+    fn check_versions(&mut self, ids: Vec<String>, repair: bool, label: String) {
+        let ids: Vec<String> = ids
+            .into_iter()
+            .filter(|id| self.busy_versions.insert(id.clone()))
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let label = if ids.len() > 1 {
+            format!("{label} (+{} related)", ids.len() - 1)
+        } else {
+            label
+        };
+        let label = if label.starts_with("Checking all") { format!("Checking {} versions", ids.len()) } else { label };
+        self.backend.job(label, move |j| async move {
+            let total = ids.len();
+            let mut lines = Vec::new();
+            let mut ok = 0;
+            let mut repaired = 0;
+            let mut failed = 0;
+            for (i, id) in ids.iter().enumerate() {
+                let outer = j.progress.clone();
+                let prefix = format!("({}/{total}) {id}", i + 1);
+                let progress: mclaunch_core::ProgressFn = std::sync::Arc::new(move |mut p: Progress| {
+                    p.stage = format!("{prefix}: {}", p.stage);
+                    outer(p);
                 });
-                let report = res?;
-                let msg = report.summary();
-                Ok(JobDone::msg(msg).then(move |app| {
-                    app.reports.insert(id, report.after);
-                }))
-            });
+                let installer = j.services.installer();
+                let id2 = id.clone();
+                if repair {
+                    match installer.repair(id, &progress).await {
+                        Ok(rep) => {
+                            if !rep.after.is_ok() {
+                                failed += 1;
+                            } else if rep.before.is_ok() && !rep.reinstalled {
+                                ok += 1;
+                            } else {
+                                repaired += 1;
+                            }
+                            lines.push(format!("{id}: {}", rep.summary()));
+                            let after = rep.after;
+                            j.backend.apply(move |app| {
+                                app.reports.insert(id2.clone(), after);
+                                app.busy_versions.remove(&id2);
+                                app.refresh_installed();
+                            });
+                        }
+                        Err(e) => {
+                            failed += 1;
+                            lines.push(format!("{id}: {e}"));
+                            j.backend.apply(move |app| {
+                                app.busy_versions.remove(&id2);
+                            });
+                        }
+                    }
+                } else {
+                    match installer.verify(id, &progress).await {
+                        Ok(rep) => {
+                            if !rep.is_ok() {
+                                failed += 1;
+                            }
+                            lines.push(format!("{id}: {}", rep.summary()));
+                            j.backend.apply(move |app| {
+                                app.reports.insert(id2.clone(), rep);
+                                app.busy_versions.remove(&id2);
+                            });
+                        }
+                        Err(e) => {
+                            failed += 1;
+                            lines.push(format!("{id}: {e}"));
+                            j.backend.apply(move |app| {
+                                app.busy_versions.remove(&id2);
+                            });
+                        }
+                    }
+                }
+            }
+            let head = match (repair, total) {
+                (true, 1) | (false, 1) => String::new(),
+                (true, n) => format!(
+                    "Checked {n} versions: {ok} OK, {repaired} repaired{}\n",
+                    if failed > 0 { format!(", {failed} still broken") } else { String::new() }
+                ),
+                (false, n) => format!(
+                    "Verified {n} versions{}\n",
+                    if failed > 0 { format!(": {failed} need Repair") } else { ": all OK".into() }
+                ),
+            };
+            let shown: Vec<String> = lines.iter().take(6).cloned().collect();
+            let more = lines.len().saturating_sub(6);
+            let msg = format!(
+                "{head}{}{}",
+                shown.join("\n"),
+                if more > 0 { format!("\n… and {more} more") } else { String::new() }
+            );
+            if failed > 0 {
+                anyhow::bail!("{msg}");
+            }
+            Ok(JobDone::msg(msg))
+        });
     }
 
     // ------------------------------------------------------------------ UI
@@ -868,6 +989,46 @@ impl McApp {
                 }
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+}
+
+impl McApp {
+    /// A progress bar for a running job; see [`job_bar`].
+    pub fn job_bar(&self, ui: &mut egui::Ui, id: JobId, width: f32) {
+        job_bar(&self.jobs, &self.pal, ui, id, width);
+    }
+}
+
+/// A progress bar for a running job (download progress in bytes when
+/// known). Shows a spinner while the job hasn't reported anything yet.
+pub fn job_bar(jobs: &BTreeMap<JobId, JobState>, pal: &Palette, ui: &mut egui::Ui, id: JobId, width: f32) {
+    match jobs.get(&id) {
+        Some(job) if job.progress.is_some() => {
+            let (frac, text) = job_text(job);
+            let p = job.progress.as_ref().expect("checked");
+            let short = if p.bytes_total > 0 {
+                format!(
+                    "{:.0}%  {} / {}",
+                    frac * 100.0,
+                    human_bytes(p.bytes_done),
+                    human_bytes(p.bytes_total)
+                )
+            } else if p.total > 0 {
+                format!("{}/{}", p.done, p.total)
+            } else {
+                p.stage.clone()
+            };
+            ui.add(
+                egui::ProgressBar::new(frac)
+                    .text(short)
+                    .fill(pal.accent.gamma_multiply(0.85))
+                    .desired_width(width),
+            )
+            .on_hover_text(text);
+        }
+        _ => {
+            ui.spinner();
         }
     }
 }

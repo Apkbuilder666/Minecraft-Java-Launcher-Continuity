@@ -18,6 +18,7 @@ pub enum DropKind {
     Mod,
     OptiFine,
     JavaArchive,
+    ModLoader,
     Unknown,
 }
 
@@ -56,6 +57,8 @@ pub fn classify(path: &Path) -> DropKind {
     let has = |pred: &dyn Fn(&str) -> bool| entries.iter().any(|e| pred(e));
     if has(&|e| e.ends_with("bin/java") || e.ends_with("bin/java.exe")) {
         DropKind::JavaArchive
+    } else if has(&|e| e == "ModLoader.class" || (e.ends_with("/ModLoader.class") && e.matches('/').count() == 1)) {
+        DropKind::ModLoader
     } else if has(&|e| e.starts_with("shaders/") || e.split('/').nth(1) == Some("shaders")) {
         DropKind::ShaderPack
     } else if has(&|e| e == "pack.mcmeta") {
@@ -223,6 +226,7 @@ impl McApp {
                     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     match (kind, outcome) {
                         (DropKind::OptiFine, _) => app.import_optifine(path),
+                        (DropKind::ModLoader, _) => app.import_modloader(path),
                         (DropKind::Modpack, _) => app.open_modpack(path),
                         (DropKind::Unknown, _) => app.toast(
                             ToastKind::Error,
