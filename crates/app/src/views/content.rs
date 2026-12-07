@@ -830,7 +830,8 @@ fn versions_dialog(app: &mut McApp, ctx: &egui::Context, target: &Target) {
     let title = if d.project.title.is_empty() { format!("Project {}", d.project.id) } else { d.project.title.clone() };
     egui::Window::new(format!("{title} — versions"))
         .collapsible(false)
-        .default_size([620.0, 460.0])
+        .default_size([760.0, 520.0])
+        .min_width(620.0)
         .open(&mut open)
         .show(ctx, |ui| {
             if let Some(e) = &d.error {
@@ -856,31 +857,48 @@ fn versions_dialog(app: &mut McApp, ctx: &egui::Context, target: &Target) {
                 ui.label(widgets::dim("No version fits this target. Tick the box above to see all.", &pal));
             }
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                egui::Grid::new("content_versions").striped(true).num_columns(4).spacing([12.0, 6.0]).show(ui, |ui| {
-                    for v in shown.into_iter().take(300) {
-                        ui.vertical(|ui| {
-                            ui.label(RichText::new(&v.file.version).strong());
-                            ui.label(widgets::dim(&v.file.file_name, &pal));
+                // one full-width row per version: name/file | type | versions | install
+                let w = ui.available_width();
+                let name_w = (w - 120.0 - 220.0 - 110.0).max(180.0);
+                for (i, v) in shown.into_iter().take(300).enumerate() {
+                    let row = egui::Frame::new()
+                        .fill(if i % 2 == 0 { pal.panel_hi } else { egui::Color32::TRANSPARENT })
+                        .corner_radius(egui::CornerRadius::same(6))
+                        .inner_margin(egui::Margin::symmetric(8, 6));
+                    row.show(ui, |ui| {
+                        ui.set_width(w - 16.0);
+                        ui.horizontal(|ui| {
+                            ui.allocate_ui_with_layout(egui::vec2(name_w, 36.0), Layout::top_down(Align::Min), |ui| {
+                                ui.set_width(name_w);
+                                ui.add(egui::Label::new(RichText::new(&v.file.version).strong()).truncate())
+                                    .on_hover_text(&v.file.version);
+                                ui.add(egui::Label::new(widgets::dim(&v.file.file_name, &pal)).truncate())
+                                    .on_hover_text(&v.file.file_name);
+                            });
+                            ui.allocate_ui_with_layout(egui::vec2(70.0, 36.0), Layout::left_to_right(Align::Center), |ui| {
+                                ui.set_width(70.0);
+                                ui.label(if v.release { RichText::new("release").color(pal.accent) } else { RichText::new("beta").color(pal.warn) });
+                            });
+                            let mut gv = v.game_versions.clone();
+                            gv.truncate(5);
+                            let more = v.game_versions.len().saturating_sub(5);
+                            let mcs = format!("{}{}", gv.join(", "), if more > 0 { format!(" +{more}") } else { String::new() });
+                            ui.allocate_ui_with_layout(egui::vec2(220.0, 36.0), Layout::top_down(Align::Min), |ui| {
+                                ui.set_width(220.0);
+                                ui.add(egui::Label::new(widgets::dim(&mcs, &pal)).truncate())
+                                    .on_hover_text(v.game_versions.join(", "));
+                                if !v.loaders.is_empty() {
+                                    ui.add(egui::Label::new(widgets::dim(v.loaders.join(", "), &pal)).truncate());
+                                }
+                            });
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui.add_enabled(target.blocked.is_none(), egui::Button::new("⬇ Install")).clicked() {
+                                    install = Some(v.clone());
+                                }
+                            });
                         });
-                        ui.label(if v.release { RichText::new("release").color(pal.accent) } else { RichText::new("beta").color(pal.warn) });
-                        let mut gv = v.game_versions.clone();
-                        gv.truncate(6);
-                        let more = v.game_versions.len().saturating_sub(6);
-                        ui.label(widgets::dim(
-                            format!(
-                                "{}{}{}",
-                                gv.join(", "),
-                                if more > 0 { format!(" +{more}") } else { String::new() },
-                                if v.loaders.is_empty() { String::new() } else { format!("\n{}", v.loaders.join(", ")) }
-                            ),
-                            &pal,
-                        ));
-                        if ui.add_enabled(target.blocked.is_none(), egui::Button::new("⬇ Install")).clicked() {
-                            install = Some(v.clone());
-                        }
-                        ui.end_row();
-                    }
-                });
+                    });
+                }
             });
         });
     if let Some(v) = install {
