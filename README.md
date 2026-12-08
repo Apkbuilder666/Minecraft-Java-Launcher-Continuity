@@ -121,7 +121,7 @@ installs them into a new instance (or the selected one):
 | Forge 1.12.2+, NeoForge | official installer, run headless (`--installClient`) |
 | Forge ≤ 1.12.1 | version JSON and universal jar from the installer |
 | OptiFine | you import the jar (its licence forbids redistribution) |
-| Risugami's ModLoader (Alpha 1.2.6 – 1.6.2) | you import the zip; mclaunch builds `<mc>-ModLoader` (see below) |
+| Risugami's ModLoader (Alpha 1.2.6 – Release 1.6.2) | you import the zip; mclaunch builds `<mc>-ModLoader` (see below) |
 
 **Risugami's ModLoader** isn't on Modrinth or CurseForge, so you get the zip for
 your Minecraft version yourself (archived copies exist, e.g. on
