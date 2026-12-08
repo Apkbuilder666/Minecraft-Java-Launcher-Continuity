@@ -32,7 +32,7 @@ pub enum LoaderKind {
     Forge,
     NeoForge,
     OptiFine,
-    /// Risugami's ModLoader (Alpha 1.2 – 1.6.x, a patched game jar).
+    /// Risugami's ModLoader (Alpha 1.2.6 – 1.6.2, a patched game jar).
     #[serde(rename = "modloader")]
     ModLoader,
 }

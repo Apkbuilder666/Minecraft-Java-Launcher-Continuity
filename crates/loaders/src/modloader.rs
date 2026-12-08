@@ -1,4 +1,4 @@
-//! Risugami's ModLoader, for Minecraft Alpha 1.2 to 1.6.x.
+//! Risugami's ModLoader, for Minecraft Alpha 1.2.6 to 1.6.2.
 //!
 //! ModLoader is a "jar mod": its classes replace classes inside the
 //! Minecraft jar. It is not published on Modrinth or CurseForge, so (like
@@ -28,11 +28,11 @@ use mclaunch_safety::{SafePath, SafetyError};
 
 use crate::{io_err, zip_entry_names, LoaderError, LoaderVersion, Loaders, Result};
 
-/// First and last Minecraft release dates ModLoader exists for (Alpha 1.2
-/// to 1.6.4). Versions in between are offered once a matching zip is
+/// First and last Minecraft release dates ModLoader exists for (Alpha
+/// 1.2.6, 2010-12-02, to 1.6.2, 2013-07-05). Versions in between are offered once a matching zip is
 /// imported.
-pub const FIRST_RELEASE: &str = "2010-10-30";
-pub const LAST_RELEASE: &str = "2013-09-20";
+pub const FIRST_RELEASE: &str = "2010-12-02";
+pub const LAST_RELEASE: &str = "2013-07-05";
 
 /// The legacy launcher class (Java 8 bytecode), see `java/mclaunch/LegacyLaunch.java`.
 const LEGACY_LAUNCH_JAR: &[u8] = include_bytes!("../assets/legacylaunch.jar");
@@ -279,6 +279,10 @@ mod tests {
         assert!(supported_release("2013-04-25T15:45:00+00:00")); // 1.5.2
         assert!(supported_release("2011-07-07T22:00:00+00:00")); // b1.7.3
         assert!(!supported_release("2014-09-02T08:24:35+00:00")); // 1.8
+        assert!(supported_release("2010-12-02T22:00:00+00:00")); // a1.2.6
+        assert!(!supported_release("2010-11-30T22:00:00+00:00")); // a1.2.5
+        assert!(supported_release("2013-07-05T13:09:02+00:00")); // 1.6.2
+        assert!(!supported_release("2013-09-19T15:52:37+00:00")); // 1.6.4
     }
 
     fn zip_with(path: &Path, entries: &[(&str, &[u8])]) {

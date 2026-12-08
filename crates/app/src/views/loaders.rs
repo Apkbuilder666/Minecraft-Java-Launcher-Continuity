@@ -294,7 +294,7 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
             }
             if ui
                 .button("📦 Import ModLoader zip…")
-                .on_hover_text("Risugami's ModLoader for Minecraft Alpha 1.2 – 1.6.x")
+                .on_hover_text("Risugami's ModLoader for Minecraft Alpha 1.2.6 – 1.6.2")
                 .clicked()
             {
                 actions.push(Action::ImportModLoader);
@@ -402,7 +402,7 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
                                             if modloader_supported {
                                                 ui.label(widgets::dim("import the zip", &pal));
                                             } else {
-                                                ui.label(RichText::new("✖ Alpha 1.2 – 1.6 only").color(pal.dim));
+                                                ui.label(RichText::new("✖ Alpha 1.2.6 – 1.6.2 only").color(pal.dim));
                                             }
                                         } else {
                                             ui.label(RichText::new("✖ not available").color(pal.dim));
@@ -491,7 +491,7 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
             });
             ui.horizontal_wrapped(|ui| {
                 ui.label(widgets::dim(
-                    "Risugami's ModLoader (Minecraft Alpha 1.2 – 1.6.x) isn't on Modrinth or CurseForge: get the zip for your Minecraft version yourself, then import or drop it here. mclaunch builds a \"<version>-ModLoader\" version with it; mods go in the instance's mods/ folder. Archived copies:",
+                    "Risugami's ModLoader (Minecraft Alpha 1.2.6 – 1.6.2) isn't on Modrinth or CurseForge: get the zip for your Minecraft version yourself, then import or drop it here. mclaunch builds a \"<version>-ModLoader\" version with it; mods go in the instance's mods/ folder. Archived copies:",
                     &pal,
                 ));
                 if ui.link("ModLoader on MCArchive").clicked() {
