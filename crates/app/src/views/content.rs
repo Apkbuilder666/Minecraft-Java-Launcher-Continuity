@@ -46,7 +46,7 @@ pub struct ContentUi {
     cf_project: String,
     versions: Option<VersionsDialog>,
     /// Projects being installed, with their job (for the progress bar).
-    installing: HashMap<String, crate::backend::JobId>,
+    pub installing: HashMap<String, crate::backend::JobId>,
     installed: Vec<LocalItem>,
     installed_dir: Option<PathBuf>,
     confirm_remove: Option<PathBuf>,
@@ -185,7 +185,7 @@ impl McApp {
                         mc: Some(srv.mc_version.clone()),
                         loaders: content::kind_loaders(kind),
                     },
-                    label: format!("{} → {level}", srv.name),
+                    label: format!("{} › {level}", srv.name),
                     blocked: None,
                 }
             }
@@ -207,7 +207,7 @@ impl McApp {
                         Target {
                             dir: Some(dir.join(folder)),
                             filter: ContentFilter { mc, loaders: Vec::new() },
-                            label: format!("{} → {folder}/", inst.name),
+                            label: format!("{} › {folder}/", inst.name),
                             blocked: (era == Era::Unsupported)
                                 .then(|| format!("Minecraft {} is older than resource packs.", inst.mc_version)),
                         }
@@ -219,7 +219,7 @@ impl McApp {
                             // Iris/Oculus and OptiFine packs (not core-shader resource packs)
                             loaders: vec!["iris".into(), "optifine".into()],
                         },
-                        label: format!("{} → shaderpacks/", inst.name),
+                        label: format!("{} › shaderpacks/", inst.name),
                         blocked: None,
                     },
                     _ => {
@@ -235,7 +235,7 @@ impl McApp {
                             Some(w) => Target {
                                 dir: Some(dir.join("saves").join(&w).join("datapacks")),
                                 filter: ContentFilter { mc, loaders: content::kind_loaders(kind) },
-                                label: format!("{} → {w}", inst.name),
+                                label: format!("{} › {w}", inst.name),
                                 blocked: None,
                             },
                             None => none(
@@ -297,7 +297,7 @@ impl McApp {
         });
     }
 
-    fn content_open_versions(&mut self, project: ProjectRef) {
+    pub(crate) fn content_open_versions(&mut self, project: ProjectRef) {
         let kind = self.content_ui.kind;
         self.content_ui.versions = Some(VersionsDialog {
             kind,
@@ -326,7 +326,7 @@ impl McApp {
     }
 
     /// Install the best version of a project (or `version`) into the target.
-    fn content_install(&mut self, project: ProjectRef, version: Option<ContentVersion>) {
+    pub(crate) fn content_install(&mut self, project: ProjectRef, version: Option<ContentVersion>) {
         let t = self.content_target();
         if let Some(why) = &t.blocked {
             self.toast(ToastKind::Error, why.clone());
@@ -432,6 +432,11 @@ impl McApp {
 
 pub fn show(app: &mut McApp, ui: &mut Ui) {
     let pal = app.pal;
+    app.details_dev_aid();
+    if app.details_ui.page.is_some() {
+        crate::views::details::show(app, ui);
+        return;
+    }
     // defaults for the targets
     if app.content_ui.instance.as_ref().is_none_or(|n| !app.instances.iter().any(|i| &i.name == n)) {
         app.content_ui.instance = app.selected_instance().map(|i| i.name.clone());
@@ -710,7 +715,7 @@ fn cf_by_id(app: &mut McApp, ui: &mut Ui) {
             app.content_open_versions(project);
         }
         if app.config.curseforge_key().is_none() {
-            ui.label(widgets::dim("(search needs an API key in Settings → Network; the ID works without)", &pal));
+            ui.label(widgets::dim("(search needs an API key in Settings › Network; the ID works without)", &pal));
         }
     });
 }
@@ -728,6 +733,7 @@ fn results(app: &mut McApp, ui: &mut Ui, target: &Target) {
     }
     let mut install = None;
     let mut versions = None;
+    let mut details = None;
     let blocked = target.blocked.is_some();
     egui::ScrollArea::vertical().id_salt("content_results").auto_shrink([false, false]).show(ui, |ui| {
         for hit in &app.content_ui.results {
@@ -736,7 +742,9 @@ fn results(app: &mut McApp, ui: &mut Ui, target: &Target) {
                     ui.vertical(|ui| {
                         ui.set_max_width(ui.available_width() - 230.0);
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(&hit.project.title).strong().size(15.0));
+                            if crate::views::mods::title_link(ui, &hit.project.title).clicked() {
+                                details = Some((hit.project.clone(), hit.page.clone()));
+                            }
                             if !hit.author.is_empty() {
                                 ui.label(widgets::dim(format!("by {}", hit.author), &pal));
                             }
@@ -771,6 +779,10 @@ fn results(app: &mut McApp, ui: &mut Ui, target: &Target) {
     }
     if let Some(p) = versions {
         app.content_open_versions(p);
+    }
+    if let Some((p, page)) = details {
+        let kind = app.content_ui.kind;
+        app.open_details(p, page, crate::views::details::Origin::Content(kind));
     }
 }
 

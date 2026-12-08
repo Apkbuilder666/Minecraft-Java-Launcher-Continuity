@@ -190,6 +190,15 @@ impl McApp {
 
     /// Handle files dropped onto the window (or picked in a dialog).
     pub fn import_files(&mut self, files: Vec<PathBuf>) {
+        // An instance exported from mclaunch opens its own import dialog.
+        let (instances, files): (Vec<PathBuf>, Vec<PathBuf>) =
+            files.into_iter().partition(|f| crate::instancezip::peek(f).is_some());
+        if let Some(first) = instances.into_iter().next() {
+            self.open_instance_import(first);
+        }
+        if files.is_empty() {
+            return;
+        }
         let target = self.selected_instance().map(|i| (i.name.clone(), i.loader));
         let svc = self.services().clone();
         let b = self.backend.clone();

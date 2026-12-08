@@ -73,6 +73,7 @@ libraries/  assets/    shared game files
 instances/<name>/      one game directory per instance
   saves/ mods/ resourcepacks/ shaderpacks/ config/ screenshots/
 skins/ capes/          your skins (64×64 / 64×32) and capes (64×32) as PNGs
+backups/worlds/        world backups: <instance>/<world>/<world>-<date>.zip
 loaders/               cached loader installers, version lists, imported OptiFine / ModLoader
 Cached-Downloads/      every downloaded mod, modpack, pack and plugin (see below)
 servers/<name>/        local servers
@@ -91,7 +92,9 @@ exceptions are actions you take on the Mods tab: disabling a mod renames it
 (`x.jar` → `x.jar.disabled`, never over another file), and removing or
 updating one moves the old file to the recycle bin. Repair and
 updates only rewrite game files. Deleting an instance or server requires
-typing its name and moves the folder to the recycle bin.
+typing its name and moves the folder to the recycle bin. Deleting a world,
+or restoring a backup over one, moves the old world folder to the recycle
+bin too.
 
 ## Integrity: Verify and Repair
 
@@ -109,6 +112,41 @@ mclaunch records a SHA-256 of every file in `integrity/<id>.sha256`.
   base versions first, and repairs the ones that need it, one at a time.
 - In **offline mode** (Settings) the network is never used. A version
   launches if its SHA-256 check passes.
+
+## Worlds and backups
+
+The **Worlds** tab (or 🌍 on an instance card) lists every world of an
+instance: its icon, name, game mode, the Minecraft version it was saved
+with, its size and when it was last played (read from `level.dat`).
+
+- **Back up now** zips the world into `backups/worlds/<instance>/<world>/`.
+- **Restore** a backup either replaces the world (the current one goes to
+  the recycle bin first) or comes back as a new world next to it.
+- **Copy to…** copies a world into another instance (under a free name).
+- **Export…** saves the world as a zip anywhere; **Import world** adds a
+  world from a zip (the world can be at the top or in a folder inside) or
+  from a folder.
+- **Automatic backups:** before each launch, every world that changed since
+  its last backup is zipped (on by default). The newest *N* automatic
+  backups per world are kept (5 by default); backups you make yourself are
+  never deleted.
+
+## Instances: share, import and stats
+
+- **☰ → Export / share…** on an instance card offers two formats:
+  - **Full instance (.zip):** settings, mods, configs, resource and shader
+    packs and, if you tick them, worlds and screenshots, with the size of
+    each part shown. Logs and the launcher's own skin pack are left out,
+    and the copy starts with no play history.
+  - **Modrinth modpack (.mrpack):** opens the modpack creator with the
+    instance's mods (Fabric, Quilt, Forge and NeoForge instances).
+- **📥 Import…** (Instances tab) takes an exported instance zip or a modpack.
+  An instance zip opens a small window with what is inside and the new
+  name; the game and loader are downloaded right away so **Play** works
+  straight after. Dropping such a zip on the window does the same.
+- **Stats:** the Play screen shows time played, last played, launches,
+  crashes and the longest session of the selected instance; the instance
+  cards show launches and crashes too.
 
 ## Mod loaders
 
@@ -310,6 +348,23 @@ Nothing comes from anywhere else.
   them, **Install shader support** adds Iris + Sodium (or Oculus + Embeddium)
   from Modrinth.
 
+### Project details
+
+Click a result's name (in any Browse tab) to open its page before
+installing: icon, author, downloads, license, categories and links, with
+**Install** and **Versions…** at the top, and four tabs:
+
+- **Description:** the project's page text.
+- **Gallery:** its screenshots; click one to see it big and step through them.
+- **Changelog:** the newest releases with their date, channel (release,
+  beta, alpha), loaders, Minecraft versions and changelog.
+- **Dependencies:** what the newest version needs (required or optional).
+  **Details ➡** opens a dependency's own page, and Back returns.
+
+Modrinth works without anything else. CurseForge details need an API key
+(Settings → Network); without one the page shows the summary and links to
+the project.
+
 ## Cached-Downloads
 
 Every mod, modpack, resource pack, data pack, shader pack and plugin the
@@ -373,6 +428,9 @@ colours, undo/redo and Ctrl+S.
 - **Match edges & elytra to the design** colours the cape's edges, its inside
   and the elytra part of the texture from the outside design (templates
   already have them).
+- **Wear as Cape / Elytra** (View) previews the texture as an elytra on the
+  player's back. You can paint the elytra there too: it is the right half of
+  the cape texture.
 - **Wear on elytra in game:** offline Minecraft shows no capes, so mclaunch
   puts the chosen cape's design on the **elytra** (1.9 and newer) with the same
   resource pack as your skin. Only you see it.
@@ -433,15 +491,46 @@ releases page instead. Offline mode never checks.
   on your network (UDP multicast 224.0.2.60:4445) and joins them with the
   selected instance. Manual `host:port` join is there too.
 - The **Servers** tab creates local servers (Vanilla, Paper, Purpur, Folia,
-  Spigot via BuildTools, Fabric, Forge, NeoForge). It has Start/Stop, a live
-  console, a `server.properties` form and a RAM setting. You accept the EULA
-  yourself with a checkbox.
+  Spigot via BuildTools, Fabric, Forge, NeoForge). It has Start/Stop, a RAM
+  setting and four tabs. You accept the EULA yourself with a checkbox.
+  - **Console:** the live log, a command line and quick buttons (who's on,
+    day, clear weather, save world).
+  - **Players:** who is online (from the log and the `list` command) with
+    **Op/Deop**, **Kick** and a menu for ban, game mode and teleport to
+    spawn; the **whitelist** (turn on/off, add, remove); operators and
+    banned players. Changes are sent as server commands, so the server must
+    be running.
+  - **Icon & MOTD:** a live preview of how the server looks in the game's
+    Multiplayer list. The icon comes from any picture (cropped and scaled to
+    64×64) or from one of your skins' faces. The MOTD editor inserts colour
+    and style codes at the cursor and counts the characters per line.
+  - **server.properties:** a form for the common settings.
 - Local servers default to `online-mode=false` so offline profiles can join.
   **That means anyone can join with any name: only use it for LAN or private
   play** (and a whitelist if the port is reachable from the internet).
 - Quick-join: pick a saved server or LAN game on the Play screen. mclaunch
   uses `--quickPlayMultiplayer` on 1.20+ and `--server/--port` on older
   versions.
+
+## Settings: storage and backup
+
+**Settings → Storage** shows what takes space: a bar for the whole folder,
+then each part (worlds, world backups, mods and packs, Cached-Downloads,
+game versions, libraries and assets, Java, servers, launcher cache, logs)
+with its size. Click a part to see what is inside. **Clean up…** only offers
+what is safe to remove: the download cache, game versions no instance or
+server uses, unpacked Java runtimes, the launcher cache, logs older than a
+week, and automatic world backups beyond the newest one. Each asks first
+and says how much it frees. Worlds, mods and other user data are never
+cleaned there.
+
+**Settings → Backup & restore** exports one small zip with the launcher
+settings (the CurseForge key only if you tick it), skins, capes and every
+instance's settings (`instance.toml`, `options.txt`, `servers.dat`), to move
+to another computer or keep safe. Importing it lets you choose the parts.
+Skins and capes are added next to yours (identical ones are skipped, nothing
+is replaced). Missing instances are created and download their game files
+when you press Play.
 
 ## Keyboard
 
@@ -497,6 +586,7 @@ cargo test -p mclaunch-loaders --test mods_it -- --ignored --test-threads=1
 cargo test -p mclaunch-download -- --ignored
 cargo test -p mclaunch -- --ignored temurin   # downloads real Temurin builds
 cargo test -p mclaunch-loaders -- --ignored live_search_each_kind   # Browse: search + install each kind
+cargo test -p mclaunch-loaders --lib -- --ignored live_modrinth_details   # Browse: project details
 MCLAUNCH_IT_ROOT=/path/to/root cargo test -p mclaunch -- --ignored apply_with_real_jars   # skin pack vs real jars
 MCLAUNCH_IT_ROOT=/path/to/root MCLAUNCH_IT_MODLOADER="/path/ModLoader 1.5.2.zip" cargo test -p mclaunch-loaders -- --ignored live_install_real_modloader
 ```
@@ -514,7 +604,7 @@ MCLAUNCH_IT_ROOT=/path/to/root MCLAUNCH_IT_MODLOADER="/path/ModLoader 1.5.2.zip"
 |---|---|
 | `MCLAUNCH_HOME` | Use this folder instead of the executable's folder |
 | `MCLAUNCH_LOG` | Log filter, e.g. `debug` or `mclaunch_launch=trace` |
-| `MCLAUNCH_SCREEN` | Start on a tab (`play`, `mods`, `modpacks`, `browse`, `versions`, `servers`, `skins`, `java`, …) |
+| `MCLAUNCH_SCREEN` | Start on a tab (`play`, `worlds`, `mods`, `modpacks`, `browse`, `versions`, `servers`, `skins`, `java`, …) |
 | `MCLAUNCH_SCREENSHOT` | Save a PNG of the window after a few seconds, then exit |
 | `MCLAUNCH_CHARACTERS` | Open the Characters gallery at startup (screenshots) |
 | `MCLAUNCH_CREATE_PACK` | Open Modpacks → Create at startup (screenshots) |
@@ -522,6 +612,10 @@ MCLAUNCH_IT_ROOT=/path/to/root MCLAUNCH_IT_MODLOADER="/path/ModLoader 1.5.2.zip"
 | `MCLAUNCH_SKIN_MODE` | `cape`: open the Skins tab in Cape mode (screenshots) |
 | `MCLAUNCH_CAPE_TEMPLATES` | Open the cape templates at startup (screenshots) |
 | `MCLAUNCH_UPDATE_URL` | Ask this URL instead of GitHub for releases (testing) |
+| `MCLAUNCH_ELYTRA` | Start the cape editor on the elytra preview (screenshots) |
+| `MCLAUNCH_DETAILS` | `<modrinth id>[:gallery\|changelog\|deps]`: open a project page in Browse (screenshots) |
+| `MCLAUNCH_SERVER_TAB` | `players`, `appearance` or `properties`: open that server tab (screenshots) |
+| `MCLAUNCH_SETTINGS_TAB` | `storage` or `backup`: open that Settings tab (screenshots) |
 
 ## Architecture
 
@@ -532,10 +626,10 @@ crates/
   download/  HTTP, parallel downloader, SHA-1/SHA-256 integrity, install/verify/repair
   java/      java/ archive scan, extraction, detection, version mapping
   launch/    classpath, natives, legacy fixes, process spawn, log parsing
-  loaders/   Fabric/Quilt/Forge/NeoForge/OptiFine/ModLoader, Modrinth, modpacks, mod checker, server sources, shaders
+  loaders/   Fabric/Quilt/Forge/NeoForge/OptiFine/ModLoader, Modrinth, modpacks, mod checker, project details, server sources, shaders
   lan/       LAN discovery
   server/    local servers
-  app/       egui front-end, skin/cape editor, self-update (binary: mclaunch)
+  app/       egui front-end, skin/cape editor, worlds and backups, storage, self-update (binary: mclaunch)
 ```
 
 Long tasks run on tokio. The UI receives progress and results over a

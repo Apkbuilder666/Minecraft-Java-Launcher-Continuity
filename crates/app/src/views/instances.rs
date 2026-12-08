@@ -77,7 +77,9 @@ enum Action {
     Delete(String),
     Folder(String),
     New,
-    ImportModpack,
+    Import,
+    Worlds(String),
+    Export(String),
 }
 
 pub fn show(app: &mut McApp, ui: &mut Ui) {
@@ -89,8 +91,12 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
             if widgets::accent_button(ui, &pal, "+ New instance").clicked() {
                 actions.push(Action::New);
             }
-            if ui.button("📥 Import modpack…").clicked() {
-                actions.push(Action::ImportModpack);
+            if ui
+                .button("📥 Import…")
+                .on_hover_text("An instance exported from mclaunch (.zip), or a modpack (.mrpack, CurseForge zip)")
+                .clicked()
+            {
+                actions.push(Action::Import);
             }
         });
     });
@@ -168,13 +174,25 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
                                         ui.add_space(4.0);
                                         let played = match inst.last_played {
                                             Some(t) => format!(
-                                                "Played {} · {}",
+                                                "Played {} · {} total",
                                                 widgets::ago(t),
                                                 widgets::play_time(inst.play_time_secs)
                                             ),
                                             None => "Never played".into(),
                                         };
                                         ui.label(widgets::dim(played, &pal));
+                                        if inst.launches > 0 {
+                                            ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = 0.0;
+                                                let s = if inst.launches == 1 { "" } else { "es" };
+                                                ui.label(widgets::dim(format!("{} launch{s}", inst.launches), &pal));
+                                                if inst.crashes > 0 {
+                                                    ui.label(widgets::dim(" · ", &pal));
+                                                    let c = if inst.crashes == 1 { "crash" } else { "crashes" };
+                                                    ui.label(RichText::new(format!("{} {c}", inst.crashes)).color(pal.warn));
+                                                }
+                                            });
+                                        }
                                         ui.horizontal(|ui| {
                                             if is_running {
                                                 widgets::badge(ui, "▶ running", pal.accent);
@@ -195,28 +213,31 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
                                                 {
                                                     actions.push(Action::Edit(inst.name.clone()));
                                                 }
-                                                if ui
-                                                    .button("📋")
-                                                    .on_hover_text("Duplicate")
-                                                    .clicked()
-                                                {
-                                                    actions
-                                                        .push(Action::Duplicate(inst.name.clone()));
+                                                if ui.button("🌍").on_hover_text("Worlds").clicked() {
+                                                    actions.push(Action::Worlds(inst.name.clone()));
                                                 }
-                                                if ui
-                                                    .button("📂")
-                                                    .on_hover_text("Open folder")
-                                                    .clicked()
-                                                {
-                                                    actions.push(Action::Folder(inst.name.clone()));
-                                                }
-                                                if ui
-                                                    .button("🗑")
-                                                    .on_hover_text("Delete (recycle bin)")
-                                                    .clicked()
-                                                {
-                                                    actions.push(Action::Delete(inst.name.clone()));
-                                                }
+                                                ui.menu_button("☰", |ui| {
+                                                    if ui.button("⬆ Export / share…").clicked() {
+                                                        actions.push(Action::Export(inst.name.clone()));
+                                                        ui.close_menu();
+                                                    }
+                                                    if ui.button("📋 Duplicate").clicked() {
+                                                        actions.push(Action::Duplicate(inst.name.clone()));
+                                                        ui.close_menu();
+                                                    }
+                                                    if ui.button("📂 Open folder").clicked() {
+                                                        actions.push(Action::Folder(inst.name.clone()));
+                                                        ui.close_menu();
+                                                    }
+                                                    ui.separator();
+                                                    if ui
+                                                        .button(RichText::new("🗑 Delete…").color(pal.danger))
+                                                        .clicked()
+                                                    {
+                                                        actions.push(Action::Delete(inst.name.clone()));
+                                                        ui.close_menu();
+                                                    }
+                                                });
                                             });
                                         });
                                     });
@@ -256,10 +277,9 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
                 open_path(app, &dir);
             }
             Action::New => app.instance_dialog = Some(InstanceDialog::new_instance(app, None)),
-            Action::ImportModpack => {
-                app.screen = Screen::Modpacks;
-                app.pick_modpack();
-            }
+            Action::Import => app.pick_instance_import(),
+            Action::Worlds(n) => app.open_worlds(&n),
+            Action::Export(n) => app.open_export(&n),
         }
     }
 }

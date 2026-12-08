@@ -135,7 +135,7 @@ impl McApp {
             cfg.loader_version = Some(loader_version.clone());
             let name = cfg.name.clone();
             Ok(JobDone::msg(format!(
-                "{} {loader_version} installed → {name}",
+                "{} {loader_version} installed › {name}",
                 software.label(),
             ))
             .then(move |app| {

@@ -299,6 +299,19 @@ mod tests {
     }
 
     #[test]
+    fn elytra_model_uses_the_elytra_texture() {
+        let m = skin::Model::elytra();
+        // two wings, each a 10×20×2 box
+        assert_eq!(m.quads.len(), 2 * 2 * (10 * 20 + 10 * 2 + 20 * 2));
+        assert!(m.quads.iter().all(|q| q.u >= 22 && q.u < 46 && q.v < 22));
+        // behind the player, hanging from the shoulders
+        let front = m.quads.iter().map(|q| q.center[2]).fold(f32::MIN, f32::max);
+        assert!(front < -1.0, "{front}");
+        let top = m.quads.iter().map(|q| q.center[1]).fold(f32::MIN, f32::max);
+        assert!((22.0..=27.0).contains(&top), "{top}");
+    }
+
+    #[test]
     fn cape_model_hangs_behind_the_body() {
         let m = skin::Model::cape();
         assert_eq!(m.quads.len(), 2 * (10 * 16 + 10 + 16), "10×16×1 box");

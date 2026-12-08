@@ -16,6 +16,8 @@ use crate::widgets;
 pub enum ServerTab {
     #[default]
     Console,
+    Players,
+    Appearance,
     Properties,
 }
 
@@ -30,7 +32,6 @@ pub struct NewServerDialog {
     pub error: Option<String>,
 }
 
-#[derive(Default)]
 pub struct ServersUi {
     pub selected: Option<String>,
     pub installing: HashSet<String>,
@@ -40,6 +41,27 @@ pub struct ServersUi {
     pub tab: ServerTab,
     /// Editable copy of the selected server's properties.
     pub props: Option<(String, ServerProperties)>,
+}
+
+impl Default for ServersUi {
+    fn default() -> Self {
+        // developer aid (screenshots): open a tab at startup
+        let tab = match std::env::var("MCLAUNCH_SERVER_TAB").as_deref() {
+            Ok("players") => ServerTab::Players,
+            Ok("appearance") => ServerTab::Appearance,
+            Ok("properties") => ServerTab::Properties,
+            _ => ServerTab::Console,
+        };
+        Self {
+            selected: None,
+            installing: HashSet::new(),
+            new_dialog: None,
+            delete: None,
+            console_input: String::new(),
+            tab,
+            props: None,
+        }
+    }
 }
 
 enum Action {
@@ -211,12 +233,18 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
             });
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut app.servers_ui.tab, ServerTab::Console, "Console");
-                ui.selectable_value(&mut app.servers_ui.tab, ServerTab::Properties, "server.properties");
+                ui.selectable_value(&mut app.servers_ui.tab, ServerTab::Console, "⌨ Console");
+                let online = app.running_servers.get(&cfg.name).map(|s| s.players.len()).unwrap_or(0);
+                let players = if online > 0 { format!("👥 Players ({online})") } else { "👥 Players".to_string() };
+                ui.selectable_value(&mut app.servers_ui.tab, ServerTab::Players, players);
+                ui.selectable_value(&mut app.servers_ui.tab, ServerTab::Appearance, "🎨 Icon & MOTD");
+                ui.selectable_value(&mut app.servers_ui.tab, ServerTab::Properties, "⚙ server.properties");
             });
             ui.add_space(4.0);
             match app.servers_ui.tab {
                 ServerTab::Console => console(app, ui, &cfg, running.is_some(), &mut actions),
+                ServerTab::Players => crate::views::server_tabs::players_tab(app, ui, &cfg, running.is_some()),
+                ServerTab::Appearance => crate::views::server_tabs::appearance_tab(app, ui, &cfg),
                 ServerTab::Properties => properties_form(app, ui, &cfg, &mut actions),
             }
         });
@@ -321,7 +349,7 @@ fn console(
             egui::ScrollArea::both()
                 .id_salt("servers_scroll_1")
                 .auto_shrink([false, false])
-                .max_height(ui.available_height() - 44.0)
+                .max_height(ui.available_height() - 76.0)
                 .stick_to_bottom(true)
                 .show_rows(ui, row_h, lines.len(), |ui, range| {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
@@ -346,6 +374,7 @@ fn console(
                 ui.label(widgets::dim("Server output appears here.", &pal));
             }
         });
+    crate::views::server_tabs::quick_commands(app, ui, cfg, running);
     ui.horizontal(|ui| {
         let resp = ui.add_enabled(
             running,

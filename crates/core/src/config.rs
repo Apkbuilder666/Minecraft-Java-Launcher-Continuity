@@ -62,6 +62,12 @@ pub struct Config {
     /// Look for mod problems (missing dependencies, duplicates, wrong
     /// loader or Minecraft version) before starting a modded instance.
     pub check_mods_before_launch: bool,
+    /// Back up the worlds of an instance (those changed since their last
+    /// backup) before the game starts.
+    pub backup_worlds_on_launch: bool,
+    /// Automatic world backups kept per world (manual ones are never
+    /// removed).
+    pub world_backups_keep: u32,
     /// Ask GitHub at startup whether a newer launcher release exists. Only
     /// asks: nothing is downloaded unless the user says so.
     pub check_launcher_updates: bool,
@@ -91,6 +97,8 @@ impl Default for Config {
             ui_scale: 1.0,
             curseforge_api_key: String::new(),
             check_mods_before_launch: true,
+            backup_worlds_on_launch: true,
+            world_backups_keep: 5,
             check_launcher_updates: true,
             skipped_launcher_version: String::new(),
         }

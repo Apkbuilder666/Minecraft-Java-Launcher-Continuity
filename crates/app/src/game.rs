@@ -40,13 +40,13 @@ pub fn crash_hints(text: &str) -> Vec<&'static str> {
     let has = |s: &str| text.contains(s);
     let mut hints = Vec::new();
     if has("UnsupportedClassVersionError") {
-        hints.push("A jar was built for a newer Java than the one used: pick a newer Java (Edit → Java) or drop a newer JDK into java/.");
+        hints.push("A jar was built for a newer Java than the one used: pick a newer Java (Edit › Java) or drop a newer JDK into java/.");
     }
     if has("ClassCastException") && (has("URLClassLoader") || has("AppClassLoader")) {
-        hints.push("LaunchWrapper versions (≤1.12.2, old Forge, OptiFine on old versions) need Java 8: set Java 8 in Edit → Java.");
+        hints.push("LaunchWrapper versions (≤1.12.2, old Forge, OptiFine on old versions) need Java 8: set Java 8 in Edit › Java.");
     }
     if has("java.lang.OutOfMemoryError") {
-        hints.push("Out of memory: raise the instance's max memory (Edit → Memory), especially with shaders or big modpacks.");
+        hints.push("Out of memory: raise the instance's max memory (Edit › Memory), especially with shaders or big modpacks.");
     }
     if has("Could not reserve enough space for object heap") || has("Invalid maximum heap size") {
         hints.push("Java could not reserve the heap: lower max memory or use a 64-bit Java.");
@@ -229,6 +229,7 @@ impl McApp {
         let include_system = self.config.use_system_java;
         let play_skin = self.config.play_skin.trim().to_string();
         let play_cape = self.config.play_cape.trim().to_string();
+        let backup_keep = self.config.backup_worlds_on_launch.then_some(self.config.world_backups_keep.max(1) as usize);
         let quick_join = QuickJoin::parse(&self.quick_join);
         self.config.touch_recent(name);
         self.config.selected_instance = Some(name.to_string());
@@ -263,6 +264,19 @@ impl McApp {
                             app.launching = None;
                             app.mod_check = Some(crate::modcheck::ModCheckDialog { instance: n, issues });
                         }));
+                    }
+                }
+                if let Some(keep) = backup_keep {
+                    (j.progress)(Progress::stage("Backing up worlds"));
+                    let (paths, safe, n) = (svc.paths.clone(), svc.safe.clone(), inst.name.clone());
+                    let res = tokio::task::spawn_blocking(move || crate::worlds::auto_backup(&paths, &safe, &n, keep)).await?;
+                    let line = match res {
+                        Ok(done) if done.is_empty() => None,
+                        Ok(done) => Some(format!("Backed up {} world(s): {}", done.len(), done.join(", "))),
+                        Err(e) => Some(format!("World backup failed (the game starts anyway): {e}")),
+                    };
+                    if let Some(l) = line {
+                        j.backend.apply(move |app| app.push_log(LogLine::launcher(l)));
                     }
                 }
                 let prepared = async {
@@ -384,8 +398,10 @@ impl McApp {
                     pid: None,
                 };
                 let version = inst.version_id.clone();
+                let counted = name.clone();
                 j.backend.apply(move |app| {
                     app.game = Some(game);
+                    app.bump_instance_stats(&counted, |i| i.launches += 1);
                     if app.config.minimize_on_launch {
                         app.minimize_pending = true;
                     }
@@ -425,6 +441,10 @@ impl McApp {
         if let Some(inst) = self.instances.iter_mut().find(|i| i.name == name) {
             inst.last_played = Some(chrono::Utc::now());
             inst.play_time_secs += exit.duration_secs;
+            inst.longest_session_secs = inst.longest_session_secs.max(exit.duration_secs);
+            if !(exit.success || exit.killed) {
+                inst.crashes += 1;
+            }
             if let Some(gpu) = &exit.gpu {
                 inst.gpu = Some(gpu.summary());
                 inst.gl_version = gpu.gl_version.clone();
@@ -473,6 +493,18 @@ impl McApp {
         self.log_ui.jump_to_crash = true;
     }
 
+    /// Change an instance's counters and save it in the background.
+    pub fn bump_instance_stats(&mut self, name: &str, f: impl FnOnce(&mut InstanceConfig)) {
+        if let Some(inst) = self.instances.iter_mut().find(|i| i.name == name) {
+            f(inst);
+            let cfg = inst.clone();
+            let svc = self.services().clone();
+            self.backend.spawn(async move {
+                let _ = tokio::task::spawn_blocking(move || cfg.save(&svc.paths, &svc.safe)).await;
+            });
+        }
+    }
+
     /// Copy an instance (every file, including saves) to a new name.
     pub fn duplicate_instance(&mut self, name: &str) {
         let Some(src) = self.instances.iter().find(|i| i.name == name).cloned() else {
@@ -492,6 +524,9 @@ impl McApp {
                     cfg.created = Some(chrono::Utc::now());
                     cfg.last_played = None;
                     cfg.play_time_secs = 0;
+                    cfg.launches = 0;
+                    cfg.crashes = 0;
+                    cfg.longest_session_secs = 0;
                     cfg.save(&svc.paths, &svc.safe)?;
                     Ok(cfg)
                 })

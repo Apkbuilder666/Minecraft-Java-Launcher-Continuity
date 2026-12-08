@@ -5,6 +5,7 @@
 //! reinstall, or browsing the compatibility matrix, works offline.
 
 pub mod content;
+pub mod details;
 pub mod forge;
 pub mod meta;
 pub mod modcheck;

@@ -281,6 +281,10 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
                 crate::views::skins::play_skin_picker(app, ui);
             });
 
+            // Stats
+            ui.add_space(12.0);
+            stats_row(ui, &pal, &inst);
+
             // Recent
             let recent: Vec<String> = app
                 .config
@@ -335,6 +339,26 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
     apply(app, actions);
 }
 
+/// Time played, last played, launches, crashes and longest session.
+fn stats_row(ui: &mut Ui, pal: &crate::theme::Palette, inst: &mclaunch_core::InstanceConfig) {
+    let w = ((ui.available_width() - 4.0 * 10.0) / 5.0).clamp(120.0, 200.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
+        widgets::stat_tile(ui, pal, "Time played", widgets::play_time(inst.play_time_secs), w);
+        let last = inst.last_played.map(widgets::ago).unwrap_or_else(|| "Never".into());
+        widgets::stat_tile(ui, pal, "Last played", last, w);
+        widgets::stat_tile(ui, pal, "Launches", inst.launches.to_string(), w);
+        let crashes = widgets::stat_tile(ui, pal, "Crashes", inst.crashes.to_string(), w);
+        if inst.launches > 0 {
+            crashes.on_hover_text(format!(
+                "{:.0}% of launches ended in a crash",
+                inst.crashes as f64 * 100.0 / inst.launches as f64
+            ));
+        }
+        widgets::stat_tile(ui, pal, "Longest session", widgets::play_time(inst.longest_session_secs), w);
+    });
+}
+
 fn java_status(app: &mut McApp, ui: &mut Ui, inst: &mclaunch_core::InstanceConfig) {
     let pal = app.pal;
     app.ensure_version_java(&inst.version_id);
@@ -350,7 +374,7 @@ fn java_status(app: &mut McApp, ui: &mut Ui, inst: &mclaunch_core::InstanceConfi
             }
             JavaPick::Compatible(r) => {
                 ui.label(
-                    RichText::new(format!("Java {req} → using {}", r.info.major)).color(pal.warn),
+                    RichText::new(format!("Java {req} › using {}", r.info.major)).color(pal.warn),
                 )
                 .on_hover_text("No exact match; a newer Java will be used");
             }

@@ -10,8 +10,27 @@ use crate::widgets;
 
 pub fn show(app: &mut McApp, ui: &mut Ui, ctx: &egui::Context) {
     let pal = app.pal;
-    widgets::pixel_heading(ui, "Settings", 16.0);
+    use crate::views::settings_tabs::{self as tabs, SettingsTab};
+    ui.horizontal(|ui| {
+        widgets::pixel_heading(ui, "Settings", 16.0);
+        ui.add_space(16.0);
+        let t = &mut app.settings_ui.tab;
+        ui.selectable_value(t, SettingsTab::General, "⚙ General");
+        ui.selectable_value(t, SettingsTab::Storage, "💽 Storage");
+        ui.selectable_value(t, SettingsTab::Backup, "💾 Backup & restore");
+    });
     ui.add_space(12.0);
+    match app.settings_ui.tab {
+        SettingsTab::General => {}
+        SettingsTab::Storage => {
+            egui::ScrollArea::vertical().id_salt("settings_storage").auto_shrink([false, false]).show(ui, |ui| tabs::storage(app, ui));
+            return;
+        }
+        SettingsTab::Backup => {
+            egui::ScrollArea::vertical().id_salt("settings_backup").auto_shrink([false, false]).show(ui, |ui| tabs::backup(app, ui));
+            return;
+        }
+    }
     let before = app.config.clone();
     let mut test_key: Option<String> = None;
 

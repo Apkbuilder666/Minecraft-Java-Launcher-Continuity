@@ -135,6 +135,13 @@ impl LauncherPaths {
     pub fn natives_root(&self) -> PathBuf {
         self.cache_dir().join("natives")
     }
+    /// World backups (`backups/worlds/<instance>/<world>/*.zip`).
+    pub fn backups_dir(&self) -> PathBuf {
+        self.root.join("backups")
+    }
+    pub fn world_backups_dir(&self, instance: &str, world: &str) -> PathBuf {
+        self.backups_dir().join("worlds").join(instance).join(world)
+    }
     pub fn skins_dir(&self) -> PathBuf {
         self.root.join("skins")
     }

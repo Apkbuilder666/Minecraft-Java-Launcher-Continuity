@@ -399,6 +399,14 @@ fn unique_name(library: &[SkinEntry], base: &str) -> String {
 // ---------------------------------------------------------------- actions
 
 impl McApp {
+    /// Names of the saved skins (loads the library the first time).
+    pub fn skin_names(&mut self) -> Vec<String> {
+        if !self.skins_ui.loaded {
+            self.reload_skins();
+        }
+        self.skins_ui.library.iter().map(|e| e.name.clone()).collect()
+    }
+
     pub fn reload_skins(&mut self) {
         let (lib, errors) = load_library(&self.services().paths);
         self.skins_ui.library = lib;
@@ -985,6 +993,7 @@ fn apply_tool(ui_state: &mut SkinsUi, model: &Model, qi: usize, alt: bool) {
 fn viewport(app: &mut McApp, ui: &mut Ui) {
     let pal = app.pal;
     let cape_mode = app.skins_ui.mode == Mode::Cape;
+    let app_elytra = app.skins_ui.cape.elytra;
     // The player model (and skin) the cape is shown on, in cape mode.
     let player: Option<(Arc<Model>, SkinImage)> = if cape_mode && app.skins_ui.cape.show_player {
         let (img, arms) = app.cape_preview_skin();
@@ -997,7 +1006,11 @@ fn viewport(app: &mut McApp, ui: &mut Ui) {
             ui.label("No cape open. Make a new one or pick a template.");
             return;
         }
-        app.skins_ui.cape.model.clone()
+        if app.skins_ui.cape.elytra {
+            app.skins_ui.cape.elytra_model.clone()
+        } else {
+            app.skins_ui.cape.model.clone()
+        }
     } else {
         let Some((legacy, arms)) = app
             .skins_ui
@@ -1149,7 +1162,15 @@ fn viewport(app: &mut McApp, ui: &mut Ui) {
         let q = model.quads[qi];
         let c = ed.image.get(q.u, q.v);
         let layer = if cape_mode {
-            if skin::CAPE_OUTER.contains(q.u, q.v) { "outside" } else if skin::CAPE_INNER.contains(q.u, q.v) { "inside" } else { "edge" }
+            if q.u >= 22 {
+                "elytra"
+            } else if skin::CAPE_OUTER.contains(q.u, q.v) {
+                "outside"
+            } else if skin::CAPE_INNER.contains(q.u, q.v) {
+                "inside"
+            } else {
+                "edge"
+            }
         } else if q.layer == Layer::Base {
             "base"
         } else {
@@ -1160,7 +1181,7 @@ fn viewport(app: &mut McApp, ui: &mut Ui) {
             egui::Align2::LEFT_BOTTOM,
             format!(
                 "{} · {layer} · pixel {},{} · #{:02X}{:02X}{:02X}{}",
-                if cape_mode { "Cape" } else { q.part.label() },
+                if cape_mode && app_elytra { "Elytra" } else if cape_mode { "Cape" } else { q.part.label() },
                 q.u,
                 q.v,
                 c[0],
@@ -1239,7 +1260,7 @@ fn tools_panel(app: &mut McApp, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Name").strong());
             if ed.dirty {
-                ui.label(RichText::new("● unsaved").color(pal.warn));
+                ui.label(RichText::new("• unsaved").color(pal.warn));
             }
         });
         ui.add(egui::TextEdit::singleline(&mut ed.name).desired_width(f32::INFINITY));

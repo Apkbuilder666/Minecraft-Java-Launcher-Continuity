@@ -86,6 +86,15 @@ impl Default for PackCreateUi {
 }
 
 impl McApp {
+    /// Open Modpacks → Create with an instance's mods, as a `.mrpack`.
+    pub fn open_pack_creator_for(&mut self, name: &str) {
+        self.pack_create.open = true;
+        self.pack_create.format = CreateFormat::Modrinth;
+        self.pack_create.name = "My Modpack".into();
+        self.pack_from_instance(name);
+        self.screen = crate::app::Screen::Modpacks;
+    }
+
     /// Take Minecraft version, loader, mods and configs from an instance.
     fn pack_from_instance(&mut self, name: &str) {
         let Some(inst) = self.instances.iter().find(|i| i.name == name).cloned() else { return };

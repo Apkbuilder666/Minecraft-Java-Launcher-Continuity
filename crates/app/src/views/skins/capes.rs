@@ -15,6 +15,9 @@ pub struct CapeState {
     pub library: Vec<CapeEntry>,
     pub editing: Option<Editing>,
     pub(super) model: Arc<Model>,
+    pub(super) elytra_model: Arc<Model>,
+    /// Show (and paint) the elytra instead of the cape.
+    pub(super) elytra: bool,
     pub(super) templates_open: bool,
     /// Show the cape on the player (else the cape alone).
     pub(super) show_player: bool,
@@ -29,6 +32,9 @@ impl Default for CapeState {
             library: Vec::new(),
             editing: None,
             model: Arc::new(Model::cape()),
+            elytra_model: Arc::new(Model::elytra()),
+            // developer aid (screenshots): start on the elytra
+            elytra: std::env::var_os("MCLAUNCH_ELYTRA").is_some(),
             // developer aid (screenshots): open the templates at startup
             templates_open: std::env::var_os("MCLAUNCH_CAPE_TEMPLATES").is_some(),
             show_player: true,
@@ -457,7 +463,7 @@ pub fn tools_panel(app: &mut McApp, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Name").strong());
             if ed.dirty {
-                ui.label(RichText::new("● unsaved").color(pal.warn));
+                ui.label(RichText::new("• unsaved").color(pal.warn));
             }
         });
         ui.add(egui::TextEdit::singleline(&mut ed.name).desired_width(f32::INFINITY));
@@ -548,6 +554,12 @@ pub fn tools_panel(app: &mut McApp, ui: &mut Ui) {
 
     widgets::card(ui, &pal, |ui| {
         ui.label(RichText::new("View").strong());
+        ui.horizontal(|ui| {
+            ui.label("Wear as");
+            ui.selectable_value(&mut st.cape.elytra, false, "🚩 Cape");
+            ui.selectable_value(&mut st.cape.elytra, true, "🕊 Elytra")
+                .on_hover_text("The elytra uses the cape's texture (its right half). You can paint it here too.");
+        });
         ui.horizontal(|ui| {
             ui.checkbox(&mut st.cape.show_player, "Show player");
             ui.checkbox(&mut st.grid, "Grid");

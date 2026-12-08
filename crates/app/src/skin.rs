@@ -459,6 +459,14 @@ const CAPE_TOP: f32 = 24.0;
 /// How far the cape leans back per pixel down.
 const CAPE_SWING: f32 = 0.12;
 
+/// Elytra: shoulder pivot (behind the back), droop and tilt, and how much
+/// bigger than the texture the wings are drawn (the game uses 1).
+const ELYTRA_PIVOT: V3 = [5.0, 24.0, -2.5];
+const ELYTRA_SPREAD: f32 = 0.2618;
+const ELYTRA_TILT: f32 = 0.2618;
+const ELYTRA_INFLATE: f32 = 1.0;
+const ELYTRA_LAYER_GAP: f32 = 2.6;
+
 /// Cape texture size: 64×32 (the same as a legacy skin).
 pub fn cape_image() -> SkinImage {
     SkinImage::new(true)
@@ -504,6 +512,59 @@ impl Model {
             .map(|(i, q)| ((q.part, q.layer, key(q.center)), i))
             .collect();
         Self { quads, mirror }
+    }
+
+    /// Elytra (two 10×20×2 wings at texture 22,0) on the player's back,
+    /// folded the way they hang when not gliding. Both wings use the same
+    /// texture, the left one mirrored, as in game.
+    pub fn elytra() -> Self {
+        let b = BoxDef {
+            part: BodyPart::Body,
+            // local wing space: pivot at the origin, hanging down (-y),
+            // reaching across the back (-x), thickness away from it (+z)
+            min: [-10.0, -20.0, 0.0],
+            size: [10, 20, 2],
+            uv: (22, 0),
+            overlay_uv: None,
+            inflate: 0.0,
+            mirror: false,
+            cape: false,
+        };
+        let mut wing = Vec::new();
+        box_quads(&b, b.uv, Layer::Base, ELYTRA_INFLATE, &mut wing);
+        let (sz, cz) = ELYTRA_SPREAD.sin_cos();
+        let (sx, cx) = ELYTRA_TILT.sin_cos();
+        // Rotate around z (tips droop outward), then x (bottom away from
+        // the back), then put the pivot on the shoulder, behind the body.
+        let place = |p: V3, is_normal: bool| -> V3 {
+            let (x, y) = (p[0] * cz - p[1] * sz, p[0] * sz + p[1] * cz);
+            let (y, z) = (y * cx + p[2] * sx, -y * sx + p[2] * cx);
+            if is_normal {
+                [x, y, -z]
+            } else {
+                [x + ELYTRA_PIVOT[0], y + ELYTRA_PIVOT[1], ELYTRA_PIVOT[2] - z]
+            }
+        };
+        let mut quads = Vec::with_capacity(wing.len() * 2);
+        for q in &wing {
+            let mut r = *q;
+            r.corners = q.corners.map(|c| place(c, false));
+            r.normal = place(q.normal, true);
+            r.center = place(q.center, false);
+            // the other wing: mirrored across x = 0, same texture
+            // (a little further back, so the overlapping wings don't flicker)
+            let mut l = r;
+            for c in &mut l.corners {
+                c[0] = -c[0];
+                c[2] -= ELYTRA_LAYER_GAP;
+            }
+            l.normal[0] = -l.normal[0];
+            l.center[0] = -l.center[0];
+            l.center[2] -= ELYTRA_LAYER_GAP;
+            quads.push(r);
+            quads.push(l);
+        }
+        Self::from_quads(quads)
     }
 
     /// A cape (10×16×1 at texture 0,0) hanging from the shoulders of the

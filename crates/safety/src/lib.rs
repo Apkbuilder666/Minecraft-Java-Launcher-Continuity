@@ -329,6 +329,27 @@ impl SafePath {
         trash::delete(&resolved).map_err(|e| SafetyError::Trash(resolved.clone(), e.to_string()))
     }
 
+    /// Move one folder (a world, a backup folder…) to the OS recycle bin.
+    /// Allowed in protected folders for the same reason as
+    /// [`trash_file`](Self::trash_file): it can be restored from the bin.
+    /// Never the root, `instances/`, `servers/` or a whole instance/server
+    /// (those have their own confirmed functions).
+    pub fn trash_dir(&self, path: &Path) -> Result<()> {
+        let resolved = self.resolve(path)?;
+        let rel = self.relative(path, &resolved)?;
+        if rel_contains_protected(rel) {
+            return Err(SafetyError::ContainsProtected(path.to_path_buf()));
+        }
+        if !resolved.is_dir() {
+            return Err(SafetyError::Io {
+                path: path.to_path_buf(),
+                source: io::Error::new(io::ErrorKind::NotFound, "no such folder"),
+            });
+        }
+        tracing::info!(path = %resolved.display(), "moving folder to recycle bin");
+        trash::delete(&resolved).map_err(|e| SafetyError::Trash(resolved.clone(), e.to_string()))
+    }
+
     /// Creating directories never destroys anything; allowed inside the root.
     pub fn create_dir_all(&self, path: &Path) -> Result<()> {
         let resolved = self.resolve(path)?;

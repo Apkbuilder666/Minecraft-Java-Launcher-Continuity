@@ -341,7 +341,7 @@ impl McApp {
     }
 
     /// Open the version picker and load every version of the mod.
-    fn open_picker(&mut self, project: ProjectRef, page: String) {
+    pub(crate) fn open_picker(&mut self, project: ProjectRef, page: String) {
         let key = self.cf_key();
         let (prefer_mc, prefer_loader) = match &self.mods_ui.target {
             Some(ModsTarget::Instance(n)) => self
@@ -461,7 +461,7 @@ impl McApp {
             for u in &updates {
                 (j.progress)(mclaunch_core::Progress::stage(format!("Updating {}", u.title)));
                 match mods::apply_update(&loaders, &t, u).await {
-                    Ok(()) => done.push(format!("{} → {}", u.title, u.to.version)),
+                    Ok(()) => done.push(format!("{} › {}", u.title, u.to.version)),
                     Err(e) => failed.push(format!("{}: {e}", u.title)),
                 }
             }
@@ -493,6 +493,7 @@ enum Action {
     InstallPicked,
     ClosePicker,
     Fix(mclaunch_loaders::modcheck::Fix),
+    Details(ProjectRef, String),
     Recheck,
 }
 
@@ -559,7 +560,7 @@ fn body(app: &mut McApp, ui: &mut Ui, browse_mode: bool) {
                     ui.set_width(ui.available_width());
                     ui.label(RichText::new("No instance with a mod loader yet").strong());
                     ui.label(widgets::dim(
-                        "Mods need Fabric, Quilt, Forge or NeoForge. Create an instance with one of them (Instances → New instance, or the Loaders tab).",
+                        "Mods need Fabric, Quilt, Forge or NeoForge. Create an instance with one of them (Instances › New instance, or the Loaders tab).",
                         &pal,
                     ));
                 });
@@ -685,6 +686,7 @@ fn body(app: &mut McApp, ui: &mut Ui, browse_mode: bool) {
             Action::Versions(p, page) => app.open_picker(p, page),
             Action::InstallPicked => app.install_picked(),
             Action::ClosePicker => app.mods_ui.picker = None,
+            Action::Details(p, page) => app.open_details(p, page, crate::views::details::Origin::Mod),
             Action::Fix(f) => {
                 let ModsTarget::Instance(n) = &target;
                 app.apply_mod_fix(&n.clone(), f);
@@ -803,7 +805,7 @@ fn installed_tab(app: &mut McApp, ui: &mut Ui, actions: &mut Vec<Action>) {
                             Some(u) => {
                                 if ui
                                     .button(format!("⬆ {}", u.to.version))
-                                    .on_hover_text(format!("Update {} → {}", u.from, u.to.version))
+                                    .on_hover_text(format!("Update {} › {}", u.from, u.to.version))
                                     .clicked()
                                 {
                                     actions.push(Action::Update(vec![m.file.clone()]));
@@ -904,7 +906,7 @@ fn browse_tab(app: &mut McApp, ui: &mut Ui, inst: Option<&InstanceConfig>, actio
             ui.set_width(ui.available_width());
             if !has_key {
                 ui.label(widgets::dim(
-                    "CurseForge only allows searching with an API key (Settings → Network). Without one you can still install a mod by its Project ID, shown on the right side of its CurseForge page.",
+                    "CurseForge only allows searching with an API key (Settings › Network). Without one you can still install a mod by its Project ID, shown on the right side of its CurseForge page.",
                     &pal,
                 ));
             }
@@ -957,7 +959,9 @@ fn browse_tab(app: &mut McApp, ui: &mut Ui, inst: Option<&InstanceConfig>, actio
                         ui.vertical(|ui| {
                             ui.set_max_width(text_width);
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new(&hit.project.title).strong().size(15.0));
+                                if title_link(ui, &hit.project.title).clicked() {
+                                    actions.push(Action::Details(hit.project.clone(), hit.page.clone()));
+                                }
                                 if !hit.author.is_empty() {
                                     ui.label(widgets::dim(format!("by {}", hit.author), &pal));
                                 }
@@ -993,6 +997,19 @@ fn browse_tab(app: &mut McApp, ui: &mut Ui, inst: Option<&InstanceConfig>, actio
                 ui.add_space(6.0);
             }
         });
+}
+
+/// A result title that opens the details page.
+pub fn title_link(ui: &mut Ui, title: &str) -> egui::Response {
+    let r = ui.add(egui::Label::new(RichText::new(title).strong().size(15.0)).sense(egui::Sense::click()));
+    if r.hovered() {
+        let rect = r.rect;
+        ui.painter().line_segment(
+            [egui::pos2(rect.left(), rect.bottom()), egui::pos2(rect.right(), rect.bottom())],
+            egui::Stroke::new(1.0_f32, ui.visuals().text_color()),
+        );
+    }
+    r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Details, pictures, changelog and dependencies")
 }
 
 fn downloads(n: u64) -> String {

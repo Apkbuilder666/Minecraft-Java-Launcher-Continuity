@@ -99,6 +99,12 @@ pub struct InstanceConfig {
     pub created: Option<DateTime<Utc>>,
     pub last_played: Option<DateTime<Utc>>,
     pub play_time_secs: u64,
+    /// Times the game was started from this instance.
+    pub launches: u32,
+    /// Times the game crashed (exited with an error).
+    pub crashes: u32,
+    /// Longest single session, in seconds.
+    pub longest_session_secs: u64,
     pub notes: String,
     /// GPU / OpenGL seen in the game log (shader pre-flight).
     pub gpu: Option<String>,
@@ -125,6 +131,9 @@ impl Default for InstanceConfig {
             created: None,
             last_played: None,
             play_time_secs: 0,
+            launches: 0,
+            crashes: 0,
+            longest_session_secs: 0,
             notes: String::new(),
             gpu: None,
             gl_version: None,

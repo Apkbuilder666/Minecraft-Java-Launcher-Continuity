@@ -171,7 +171,9 @@ fn instance_card_buttons() {
     h.app.instance_dialog = None;
     h.step(Vec::new());
 
-    h.click("🗑", 1);
+    // Delete lives in the card's ☰ menu.
+    h.click("☰", 1);
+    h.click("🗑 Delete…", 0);
     assert_eq!(
         h.app.delete_dialog.as_ref().map(|d| d.name.as_str()),
         Some("Beta"),
@@ -180,7 +182,21 @@ fn instance_card_buttons() {
     h.app.delete_dialog = None;
     h.step(Vec::new());
 
-    h.click("📋", 0);
+    h.click("☰", 0);
+    h.click("⬆ Export / share…", 0);
+    assert_eq!(h.app.export_dialog.as_ref().map(|d| d.instance.as_str()), Some("Alpha"));
+    h.app.export_dialog = None;
+    h.step(Vec::new());
+
+    h.click("🌍", 1);
+    assert_eq!(h.app.screen, Screen::Worlds, "the globe opens the instance's worlds");
+    assert_eq!(h.app.worlds_ui.instance.as_deref(), Some("Beta"));
+    h.app.screen = Screen::Instances;
+    h.step(Vec::new());
+    h.step(Vec::new());
+
+    h.click("☰", 0);
+    h.click("📋 Duplicate", 0);
     h.run_until(|app| app.instances.len() == 3);
 }
 

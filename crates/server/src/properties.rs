@@ -63,6 +63,22 @@ impl ServerProperties {
         }
     }
 
+    /// A value with Java properties escapes decoded (`\u00A7` -> `§`,
+    /// `\n` -> a line break, `\\` -> `\`).
+    pub fn get_text(&self, key: &str) -> Option<String> {
+        self.get(key).map(unescape)
+    }
+
+    /// Store text the way Java reads it: non-ASCII as `\uXXXX`, line
+    /// breaks as `\n` (the MOTD's second line).
+    pub fn set_text(&mut self, key: &str, value: &str) {
+        let line = format!("{key}={}", escape(value));
+        match self.lines.iter_mut().find(|l| Self::key_of(l) == Some(key)) {
+            Some(l) => *l = line,
+            None => self.lines.push(line),
+        }
+    }
+
     pub fn port(&self) -> u16 {
         self.get("server-port")
             .and_then(|p| p.trim().parse().ok())
@@ -82,9 +98,69 @@ impl ServerProperties {
     }
 }
 
+/// Decode Java properties escapes in a value.
+pub fn unescape(v: &str) -> String {
+    let mut out = String::new();
+    let mut it = v.chars().peekable();
+    while let Some(c) = it.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match it.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('r') => {}
+            Some('u') => {
+                let hex: String = (0..4).filter_map(|_| it.next()).collect();
+                match u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+                    Some(ch) => out.push(ch),
+                    None => {
+                        out.push_str("\\u");
+                        out.push_str(&hex);
+                    }
+                }
+            }
+            Some(other) => out.push(other),
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
+/// Encode a value for `server.properties` (ASCII only, so every server
+/// version reads it the same).
+pub fn escape(v: &str) -> String {
+    let mut out = String::new();
+    for c in v.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => {}
+            c if c.is_ascii() && !c.is_ascii_control() => out.push(c),
+            c => {
+                let mut buf = [0u16; 2];
+                for u in c.encode_utf16(&mut buf) {
+                    out.push_str(&format!("\\u{u:04X}"));
+                }
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_escapes() {
+        let mut p = ServerProperties::parse("motd=\\u00A7aHello\\nWorld\n");
+        assert_eq!(p.get_text("motd").unwrap(), "§aHello\nWorld");
+        p.set_text("motd", "§6Gold §lBold\nLine 2 é");
+        assert_eq!(p.get("motd").unwrap(), "\\u00A76Gold \\u00A7lBold\\nLine 2 \\u00E9");
+        assert_eq!(p.get_text("motd").unwrap(), "§6Gold §lBold\nLine 2 é");
+    }
 
     #[test]
     fn roundtrip_keeps_comments_and_order() {

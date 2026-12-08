@@ -277,3 +277,52 @@ mod click_tests {
         assert_eq!(click(&ctx, empty), (true, false), "card background");
     }
 }
+
+/// A small "label over value" tile, used in stat rows.
+pub fn stat_tile(ui: &mut Ui, pal: &Palette, label: &str, value: impl Into<String>, width: f32) -> Response {
+    egui::Frame::new()
+        .fill(pal.panel_hi)
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(egui::Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.set_width(width - 24.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.label(RichText::new(label.to_uppercase()).size(10.5).color(pal.dim));
+                ui.label(RichText::new(value.into()).size(17.0).strong());
+            });
+        })
+        .response
+}
+
+/// One "label: value" row inside an `egui::Grid` with two columns.
+pub fn info_row(ui: &mut Ui, pal: &Palette, label: &str, value: impl Into<RichText>) {
+    ui.label(dim(label, pal));
+    ui.label(value.into());
+    ui.end_row();
+}
+
+/// Section title with an optional dim subtitle, used to split long pages.
+pub fn section(ui: &mut Ui, pal: &Palette, title: &str, subtitle: &str) {
+    ui.label(RichText::new(title).strong().size(15.0));
+    if !subtitle.is_empty() {
+        ui.label(dim(subtitle, pal));
+    }
+    ui.add_space(4.0);
+}
+
+/// Decode image bytes into a texture (largest side limited to `max`).
+pub fn texture_from_bytes(ctx: &egui::Context, name: &str, bytes: &[u8], max: u32) -> Option<egui::TextureHandle> {
+    let img = image::load_from_memory(bytes).ok()?;
+    let img = if img.width() > max || img.height() > max {
+        img.thumbnail(max, max)
+    } else {
+        img
+    };
+    let rgba = img.to_rgba8();
+    let size = [rgba.width() as usize, rgba.height() as usize];
+    let color = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+    // Pixel art (world icons, server icons) stays sharp.
+    let opts = if max <= 128 { egui::TextureOptions::NEAREST } else { egui::TextureOptions::LINEAR };
+    Some(ctx.load_texture(name, color, opts))
+}

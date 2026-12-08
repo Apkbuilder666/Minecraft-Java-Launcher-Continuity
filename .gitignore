@@ -13,4 +13,7 @@
 /logs/
 /cache/
 /skins/
+/capes/
+/backups/
+/Cached-Downloads/
 .DS_Store

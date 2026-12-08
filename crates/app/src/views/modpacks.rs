@@ -223,9 +223,9 @@ impl McApp {
                     .unwrap_or_default()
             );
             let msg = if manual == 0 {
-                format!("Modpack installed → {name}")
+                format!("Modpack installed › {name}")
             } else {
-                format!("Modpack installed → {name}; {manual} file(s) need a manual download")
+                format!("Modpack installed › {name}; {manual} file(s) need a manual download")
             };
             Ok(JobDone::msg(msg).then(move |app| {
                 app.modpacks_ui.job = None;

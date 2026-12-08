@@ -8,20 +8,25 @@ mod cape;
 mod characters;
 mod game;
 mod icon;
+mod instancezip;
 mod javainstall;
 mod logging;
 mod modcheck;
+mod motd;
 mod selfupdate;
 mod screenshot;
 mod servers;
 mod shaders;
+mod settingsbackup;
 mod skin;
 mod skinpack;
+mod storage;
 mod theme;
 #[cfg(test)]
 mod ui_tests;
 mod views;
 mod widgets;
+mod worlds;
 
 use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;

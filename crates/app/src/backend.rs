@@ -103,6 +103,11 @@ impl Backend {
         }
     }
 
+    /// The UI context (for loading textures from background results).
+    pub fn ctx(&self) -> egui::Context {
+        self.ctx.clone()
+    }
+
     pub fn send(&self, ev: AppEvent) {
         let _ = self.tx.send(ev);
         self.ctx.request_repaint();

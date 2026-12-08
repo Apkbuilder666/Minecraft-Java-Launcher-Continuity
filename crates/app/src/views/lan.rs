@@ -44,7 +44,7 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
         if app.lan_games.is_empty() {
             ui.label("No LAN games found yet.");
             ui.label(widgets::dim(
-                "In Minecraft: Esc → Open to LAN. Firewalls must allow UDP 4445 and the game's TCP port.",
+                "In Minecraft: Esc › Open to LAN. Firewalls must allow UDP 4445 and the game's TCP port.",
                 &pal,
             ));
         }

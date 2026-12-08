@@ -100,7 +100,7 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
         widgets::card(ui, &pal, |ui| {
             ui.label(RichText::new("Which Java does each version need?").strong());
             ui.label(widgets::dim(
-                "From the version's own JSON (javaVersion.majorVersion). Fallback: ≤1.16.5 → 8, 1.17 → 16, 1.18–1.20.4 → 17, 1.20.5+ → 21, newer → whatever the JSON says (26.x → 25).",
+                "From the version's own JSON (javaVersion.majorVersion). Fallback: ≤1.16.5 › 8, 1.17 › 16, 1.18–1.20.4 › 17, 1.20.5+ › 21, newer › whatever the JSON says (26.x › 25).",
                 &pal,
             ));
             let mut sys = app.config.use_system_java;

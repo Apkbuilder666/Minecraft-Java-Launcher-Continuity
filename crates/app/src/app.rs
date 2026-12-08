@@ -23,6 +23,7 @@ use crate::widgets;
 pub enum Screen {
     Play,
     Instances,
+    Worlds,
     Mods,
     Modpacks,
     Browse,
@@ -37,9 +38,10 @@ pub enum Screen {
 }
 
 impl Screen {
-    pub const NAV: [Screen; 12] = [
+    pub const NAV: [Screen; 13] = [
         Screen::Play,
         Screen::Instances,
+        Screen::Worlds,
         Screen::Mods,
         Screen::Modpacks,
         Screen::Browse,
@@ -56,6 +58,7 @@ impl Screen {
         match self {
             Screen::Play => "▶  Play",
             Screen::Instances => "📦  Instances",
+            Screen::Worlds => "🌍  Worlds",
             Screen::Mods => "🔌  Mods",
             Screen::Modpacks => "📥  Modpacks",
             Screen::Browse => "🔎  Browse",
@@ -74,6 +77,7 @@ impl Screen {
         Some(match name.to_ascii_lowercase().as_str() {
             "play" => Screen::Play,
             "instances" => Screen::Instances,
+            "worlds" => Screen::Worlds,
             "mods" => Screen::Mods,
             "modpacks" => Screen::Modpacks,
             "browse" => Screen::Browse,
@@ -178,6 +182,12 @@ pub struct McApp {
     /// Launch paused because the mod checker found problems.
     pub mod_check: Option<crate::modcheck::ModCheckDialog>,
     pub update_ui: crate::selfupdate::UpdateUi,
+    pub worlds_ui: views::worlds::WorldsUi,
+    pub server_tabs: views::server_tabs::ServerTabsUi,
+    pub settings_ui: views::settings_tabs::SettingsUi,
+    pub details_ui: views::details::DetailsUi,
+    pub export_dialog: Option<views::share::ExportDialog>,
+    pub import_dialog: Option<views::share::ImportDialog>,
     /// Required Java major per installed version id (0 = loading).
     pub version_java: HashMap<String, u32>,
     pub version_java_missing: HashSet<String>,
@@ -270,6 +280,12 @@ impl McApp {
             account_dialog: None,
             mod_check: None,
             update_ui: Default::default(),
+            worlds_ui: Default::default(),
+            server_tabs: Default::default(),
+            settings_ui: Default::default(),
+            details_ui: Default::default(),
+            export_dialog: None,
+            import_dialog: None,
             version_java: HashMap::new(),
             version_java_missing: HashSet::new(),
             game: None,
@@ -1101,6 +1117,7 @@ impl eframe::App for McApp {
                 Screen::Java => views::java::show(self, ui),
                 Screen::Play => views::play::show(self, ui),
                 Screen::Instances => views::instances::show(self, ui),
+                Screen::Worlds => views::worlds::show(self, ui),
                 Screen::Logs => views::logs::show(self, ui),
                 Screen::Loaders => views::loaders::show(self, ui),
                 Screen::Modpacks => views::modpacks::show(self, ui),
@@ -1114,6 +1131,7 @@ impl eframe::App for McApp {
         views::instances::delete_dialog(self, ctx);
         views::accounts::dialog(self, ctx);
         crate::modcheck::dialog(self, ctx);
+        views::share::dialogs(self, ctx);
         crate::selfupdate::dialog(self, ctx);
         self.toasts_ui(ctx);
         if self.game.is_some() || !self.running_servers.is_empty() {

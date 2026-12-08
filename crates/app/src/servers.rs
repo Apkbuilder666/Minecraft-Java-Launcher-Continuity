@@ -18,6 +18,10 @@ pub struct RunningServer {
     pub stdin: mpsc::UnboundedSender<String>,
     pub stop: Arc<Notify>,
     pub started: Instant,
+    /// Players online, from the join/leave/`list` lines of the log.
+    pub players: std::collections::BTreeSet<String>,
+    /// The next line holds the names of a pre-1.13 `list` reply.
+    list_next: bool,
 }
 
 fn pick_java(
@@ -56,6 +60,23 @@ impl McApp {
     }
 
     pub fn push_server_line(&mut self, name: &str, line: String) {
+        if let Some(s) = self.running_servers.get_mut(name) {
+            if std::mem::take(&mut s.list_next) {
+                s.players = message_of(&line).split(',').map(|n| n.trim().to_string()).filter(|n| valid_player(n)).collect();
+            } else {
+                match player_event(&line) {
+                    Some(PlayerEvent::Joined(p)) => {
+                        s.players.insert(p);
+                    }
+                    Some(PlayerEvent::Left(p)) => {
+                        s.players.remove(&p);
+                    }
+                    Some(PlayerEvent::List(names)) => s.players = names.into_iter().collect(),
+                    Some(PlayerEvent::ListNextLine) => s.list_next = true,
+                    None => {}
+                }
+            }
+        }
         let log = self.server_logs.entry(name.to_string()).or_default();
         if log.len() >= MAX_SERVER_LINES {
             log.pop_front();
@@ -141,6 +162,8 @@ impl McApp {
                 stdin: stdin_tx,
                 stop: stop.clone(),
                 started: Instant::now(),
+                players: Default::default(),
+                list_next: false,
             },
         );
         let name = name.to_string();
@@ -246,5 +269,96 @@ impl McApp {
         self.quick_join = format!("localhost:{port}");
         self.screen = Screen::Play;
         self.launch_instance(&name);
+    }
+}
+
+// ------------------------------------------------------------- players
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlayerEvent {
+    Joined(String),
+    Left(String),
+    /// Reply to `list` (1.13+: names on the same line).
+    List(Vec<String>),
+    /// Reply to `list` in old versions: names follow on the next line.
+    ListNextLine,
+}
+
+/// The text after the log prefix (`[12:00:00] [Server thread/INFO]: `).
+fn message_of(line: &str) -> &str {
+    // 1.7+: `[time] [thread/LEVEL]: msg`; older: `date time [LEVEL] msg`.
+    if let Some(i) = line.find("]: ") {
+        return &line[i + 3..];
+    }
+    match line.find("] ") {
+        Some(i) => &line[i + 2..],
+        None => line.trim_start_matches(|c: char| c == '>' || c.is_whitespace()),
+    }
+}
+
+/// Minecraft usernames: 1–16 letters, digits and underscores.
+pub fn valid_player(n: &str) -> bool {
+    (1..=16).contains(&n.len()) && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+pub fn player_event(line: &str) -> Option<PlayerEvent> {
+    let msg = message_of(line).trim();
+    if let Some(n) = msg.strip_suffix(" joined the game") {
+        return valid_player(n).then(|| PlayerEvent::Joined(n.to_string()));
+    }
+    if let Some(n) = msg.strip_suffix(" left the game") {
+        return valid_player(n).then(|| PlayerEvent::Left(n.to_string()));
+    }
+    let rest = msg.strip_prefix("There are ")?;
+    if rest.contains("players online:") {
+        let names = rest.split_once("online:").map(|(_, n)| n.trim()).unwrap_or("");
+        if rest.contains(" of a max of ") || !names.is_empty() {
+            return Some(PlayerEvent::List(
+                names.split(',').map(|n| n.trim().to_string()).filter(|n| valid_player(n)).collect(),
+            ));
+        }
+        return Some(PlayerEvent::ListNextLine);
+    }
+    None
+}
+
+/// Names in one of the server's JSON lists (`ops.json`, `whitelist.json`,
+/// `banned-players.json`).
+pub fn read_name_list(dir: &std::path::Path, file: &str) -> Vec<String> {
+    let Ok(bytes) = std::fs::read(dir.join(file)) else { return Vec::new() };
+    let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    let mut names: Vec<String> = v
+        .as_array()
+        .map(|a| a.iter().filter_map(|e| e.get("name").and_then(|n| n.as_str()).map(str::to_string)).collect())
+        .unwrap_or_default();
+    names.sort_by_key(|n| n.to_lowercase());
+    names
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn player_lines() {
+        let p = |l: &str| player_event(l);
+        assert_eq!(p("[12:00:01] [Server thread/INFO]: Steve joined the game"), Some(PlayerEvent::Joined("Steve".into())));
+        assert_eq!(p("[12:00:09] [Server thread/INFO]: Steve left the game"), Some(PlayerEvent::Left("Steve".into())));
+        assert_eq!(p("[12:00:09] [Server thread/INFO]: <Steve> I joined the game"), None, "chat is not a join");
+        assert_eq!(
+            p("[12:01:00] [Server thread/INFO]: There are 2 of a max of 20 players online: Steve, Alex_2"),
+            Some(PlayerEvent::List(vec!["Steve".into(), "Alex_2".into()]))
+        );
+        assert_eq!(p("[12:01:00] [Server thread/INFO]: There are 0 of a max of 20 players online: "), Some(PlayerEvent::List(vec![])));
+        assert_eq!(p("2013-05-01 12:00:00 [INFO] There are 1/20 players online:"), Some(PlayerEvent::ListNextLine));
+        assert_eq!(p("[12:00:00] [Server thread/INFO]: Done (3.2s)!"), None);
+    }
+
+    #[test]
+    fn name_lists() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("ops.json"), r#"[{"uuid":"x","name":"zed","level":4},{"uuid":"y","name":"Amy","level":4}]"#).unwrap();
+        assert_eq!(read_name_list(d.path(), "ops.json"), ["Amy", "zed"]);
+        assert!(read_name_list(d.path(), "whitelist.json").is_empty());
     }
 }
