@@ -2055,7 +2055,7 @@ dependencies = [
 
 [[package]]
 name = "mclaunch"
-version = "1.1.7"
+version = "1.1.8"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2076,6 +2076,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tar",
  "tempfile",
  "tokio",
  "tracing",
@@ -2086,7 +2087,7 @@ dependencies = [
 
 [[package]]
 name = "mclaunch-core"
-version = "1.1.7"
+version = "1.1.8"
 dependencies = [
  "chrono",
  "mclaunch-safety",
@@ -2102,7 +2103,7 @@ dependencies = [
 
 [[package]]
 name = "mclaunch-download"
-version = "1.1.7"
+version = "1.1.8"
 dependencies = [
  "futures",
  "hex",
@@ -2121,7 +2122,7 @@ dependencies = [
 
 [[package]]
 name = "mclaunch-java"
-version = "1.1.7"
+version = "1.1.8"
 dependencies = [
  "flate2",
  "hex",
@@ -2139,7 +2140,7 @@ dependencies = [
 
 [[package]]
 name = "mclaunch-lan"
-version = "1.1.7"
+version = "1.1.8"
 dependencies = [
  "socket2 0.5.10",
  "tokio",
@@ -2148,7 +2149,7 @@ dependencies = [
 
 [[package]]
 name = "mclaunch-launch"
-version = "1.1.7"
+version = "1.1.8"
 dependencies = [
  "chrono",
  "mclaunch-core",
@@ -2166,7 +2167,7 @@ dependencies = [
 
 [[package]]
 name = "mclaunch-loaders"
-version = "1.1.7"
+version = "1.1.8"
 dependencies = [
  "futures",
  "mclaunch-core",
@@ -2185,7 +2186,7 @@ dependencies = [
 
 [[package]]
 name = "mclaunch-safety"
-version = "1.1.7"
+version = "1.1.8"
 dependencies = [
  "tempfile",
  "thiserror 2.0.21",
@@ -2195,7 +2196,7 @@ dependencies = [
 
 [[package]]
 name = "mclaunch-server"
-version = "1.1.7"
+version = "1.1.8"
 dependencies = [
  "chrono",
  "mclaunch-core",

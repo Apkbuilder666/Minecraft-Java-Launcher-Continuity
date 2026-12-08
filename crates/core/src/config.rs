@@ -45,6 +45,9 @@ pub struct Config {
     pub auto_install_java: bool,
     /// Skin (from `skins/`) to play with; empty = the game's default skin.
     pub play_skin: String,
+    /// Cape (from `capes/`) whose design the elytra wears in game; empty =
+    /// the normal elytra.
+    pub play_cape: String,
     pub selected_instance: Option<String>,
     /// Most recently played first.
     pub recent_instances: Vec<String>,
@@ -56,6 +59,14 @@ pub struct Config {
     /// Optional CurseForge API key (console.curseforge.com). Enables SHA-1
     /// checks and respects authors' third-party download settings.
     pub curseforge_api_key: String,
+    /// Look for mod problems (missing dependencies, duplicates, wrong
+    /// loader or Minecraft version) before starting a modded instance.
+    pub check_mods_before_launch: bool,
+    /// Ask GitHub at startup whether a newer launcher release exists. Only
+    /// asks: nothing is downloaded unless the user says so.
+    pub check_launcher_updates: bool,
+    /// A release the user chose to skip (`1.1.9`): not offered again.
+    pub skipped_launcher_version: String,
 }
 
 impl Default for Config {
@@ -72,12 +83,16 @@ impl Default for Config {
             use_system_java: true,
             auto_install_java: true,
             play_skin: String::new(),
+            play_cape: String::new(),
             selected_instance: None,
             recent_instances: Vec::new(),
             servers: Vec::new(),
             minimize_on_launch: false,
             ui_scale: 1.0,
             curseforge_api_key: String::new(),
+            check_mods_before_launch: true,
+            check_launcher_updates: true,
+            skipped_launcher_version: String::new(),
         }
     }
 }

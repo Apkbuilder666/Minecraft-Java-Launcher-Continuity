@@ -4,11 +4,14 @@
 
 mod app;
 mod backend;
+mod cape;
 mod characters;
 mod game;
 mod icon;
 mod javainstall;
 mod logging;
+mod modcheck;
+mod selfupdate;
 mod screenshot;
 mod servers;
 mod shaders;

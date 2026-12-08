@@ -9,6 +9,7 @@ use mclaunch_core::LoaderKind;
 
 use super::read_entry_limited;
 use crate::version_cmp;
+pub use crate::modcheck::VersionReq;
 
 /// Metadata files are small; nested jars may be larger.
 const META_LIMIT: u64 = 4 * 1024 * 1024;
@@ -22,6 +23,14 @@ pub struct ModMeta {
     pub ids: Vec<String>,
     /// Required mod ids, per loader.
     pub depends: Vec<(LoaderKind, String)>,
+    /// Ids declared by the jar's own top-level mod(s) (not `provides` or
+    /// nested jars): two enabled jars sharing one is a duplicate.
+    pub main_ids: Vec<String>,
+    /// Mods this jar refuses to run with, per loader, with the versions
+    /// that are refused.
+    pub breaks: Vec<(LoaderKind, String, VersionReq)>,
+    /// Minecraft versions the jar accepts.
+    pub mc_req: Vec<VersionReq>,
     /// Minecraft version votes `(version, weight)`.
     pub mc: Vec<(String, u32)>,
     /// Lowest Forge/NeoForge version required.
@@ -155,6 +164,9 @@ fn fabric(bytes: &[u8], meta: &mut ModMeta, top: bool) {
     let Some(v) = json(bytes) else { return };
     if let Some(id) = v.get("id").and_then(|x| x.as_str()) {
         meta.ids.push(id.to_string());
+        if top {
+            meta.main_ids.push(id.to_string());
+        }
     }
     set_info(
         meta,
@@ -175,9 +187,30 @@ fn fabric(bytes: &[u8], meta: &mut ModMeta, top: bool) {
                 for p in strings(pred) {
                     predicate_votes(&p, &mut meta.mc);
                 }
+                meta.mc_req.push(VersionReq::Semver(strings(pred).join(" || ")));
             }
             meta.depends.push((LoaderKind::Fabric, id.clone()));
         }
+    }
+    if let Some(breaks) = v.get("breaks").and_then(|d| d.as_object()) {
+        for (id, pred) in breaks {
+            let pred = strings(pred).join(" || ");
+            meta.breaks.push((LoaderKind::Fabric, id.clone(), VersionReq::Semver(pred)));
+        }
+    }
+}
+
+/// Quilt version lists: a string, a list (any of) or `{"any": [...]}`.
+fn quilt_versions(v: Option<&serde_json::Value>) -> String {
+    let Some(v) = v else { return "*".into() };
+    let list = match v {
+        serde_json::Value::Object(o) => o.get("any").map(strings).unwrap_or_default(),
+        other => strings(other),
+    };
+    if list.is_empty() {
+        "*".into()
+    } else {
+        list.join(" || ")
     }
 }
 
@@ -186,6 +219,9 @@ fn quilt(bytes: &[u8], meta: &mut ModMeta, top: bool) {
     let Some(ql) = v.get("quilt_loader") else { return };
     if let Some(id) = ql.get("id").and_then(|x| x.as_str()) {
         meta.ids.push(id.to_string());
+        if top {
+            meta.main_ids.push(id.to_string());
+        }
     }
     set_info(
         meta,
@@ -232,8 +268,23 @@ fn quilt(bytes: &[u8], meta: &mut ModMeta, top: bool) {
                 for p in versions.map(strings).unwrap_or_default() {
                     predicate_votes(&p, &mut meta.mc);
                 }
+                meta.mc_req.push(VersionReq::Semver(quilt_versions(versions)));
             }
             meta.depends.push((LoaderKind::Quilt, id));
+        }
+    }
+    if let Some(breaks) = ql.get("breaks").and_then(|d| d.as_array()) {
+        for b in breaks {
+            let (id, versions) = match b {
+                serde_json::Value::String(s) => (s.clone(), None),
+                other => (
+                    other.get("id").and_then(|x| x.as_str()).unwrap_or_default().to_string(),
+                    other.get("versions"),
+                ),
+            };
+            if !id.is_empty() {
+                meta.breaks.push((LoaderKind::Quilt, id, VersionReq::Semver(quilt_versions(versions))));
+            }
         }
     }
 }
@@ -258,6 +309,9 @@ fn forge_toml(bytes: &[u8], meta: &mut ModMeta, flavor: LoaderKind, top: bool) {
         for m in mods {
             if let Some(id) = m.get("modId").and_then(|x| x.as_str()) {
                 meta.ids.push(id.to_string());
+                if top {
+                    meta.main_ids.push(id.to_string());
+                }
             }
             set_info(
                 meta,
@@ -278,8 +332,19 @@ fn forge_toml(bytes: &[u8], meta: &mut ModMeta, flavor: LoaderKind, top: bool) {
                 continue;
             };
             let range = d.get("versionRange").and_then(|x| x.as_str()).unwrap_or("");
+            let kind = d.get("type").and_then(|x| x.as_str()).unwrap_or("");
+            if kind.eq_ignore_ascii_case("incompatible") {
+                meta.breaks.push((flavor, id.to_string(), VersionReq::Maven(range.to_string())));
+                continue;
+            }
+            if kind.eq_ignore_ascii_case("optional") || kind.eq_ignore_ascii_case("discouraged") {
+                continue;
+            }
             match id {
-                "minecraft" => range_votes(range, &mut meta.mc),
+                "minecraft" => {
+                    range_votes(range, &mut meta.mc);
+                    meta.mc_req.push(VersionReq::Maven(range.to_string()));
+                }
                 "forge" | "neoforge" => {
                     if let Some(lower) = range_lower(range) {
                         meta.forge_min = Some(lower);
@@ -311,6 +376,9 @@ fn mcmod_info(bytes: &[u8], meta: &mut ModMeta, top: bool) {
     for m in &list {
         if let Some(id) = m.get("modid").and_then(|x| x.as_str()) {
             meta.ids.push(id.to_string());
+            if top {
+                meta.main_ids.push(id.to_string());
+            }
         }
         set_info(
             meta,

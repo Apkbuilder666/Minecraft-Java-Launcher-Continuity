@@ -193,6 +193,13 @@ impl McApp {
     }
 
     pub fn launch_instance(&mut self, name: &str) {
+        let check = self.config.check_mods_before_launch;
+        self.launch_instance_with(name, check);
+    }
+
+    /// Launch; with `check_mods`, a modded instance is first checked for
+    /// mod problems and the launch pauses with a window if any are found.
+    pub fn launch_instance_with(&mut self, name: &str, check_mods: bool) {
         if let Some(g) = &self.game {
             let msg = format!("{} is already running", g.instance);
             self.toast(ToastKind::Error, msg);
@@ -221,6 +228,7 @@ impl McApp {
             && inst.java_override.as_deref().is_none_or(|s| s.trim().is_empty());
         let include_system = self.config.use_system_java;
         let play_skin = self.config.play_skin.trim().to_string();
+        let play_cape = self.config.play_cape.trim().to_string();
         let quick_join = QuickJoin::parse(&self.quick_join);
         self.config.touch_recent(name);
         self.config.selected_instance = Some(name.to_string());
@@ -233,6 +241,30 @@ impl McApp {
         self.backend
             .job(format!("Launching {name}"), move |j| async move {
                 let svc = j.services.clone();
+                if check_mods && mclaunch_loaders::modcheck::supported(inst.loader) {
+                    (j.progress)(Progress::stage("Checking mods"));
+                    let (safe, dir, loader, mc) = (
+                        svc.safe.clone(),
+                        svc.paths.instance_dir(&inst.name),
+                        inst.loader,
+                        inst.mc_version.clone(),
+                    );
+                    let issues = tokio::task::spawn_blocking(move || {
+                        let list = mclaunch_loaders::mods::list_installed_cached(&safe, &dir);
+                        mclaunch_loaders::modcheck::check(&list, loader, &mc)
+                    })
+                    .await?;
+                    let problems = issues
+                        .iter()
+                        .any(|i| i.severity == mclaunch_loaders::modcheck::Severity::Problem);
+                    if problems {
+                        let n = name.clone();
+                        return Ok(JobDone::quiet().then(move |app| {
+                            app.launching = None;
+                            app.mod_check = Some(crate::modcheck::ModCheckDialog { instance: n, issues });
+                        }));
+                    }
+                }
                 let prepared = async {
                     (j.progress)(Progress::stage(format!(
                         "Checking files for {}",
@@ -270,19 +302,32 @@ impl McApp {
                     }
                     {
                         (j.progress)(Progress::stage("Applying skin"));
-                        let (paths, safe, inst2, user, skin_name) = (
+                        let (paths, safe, inst2, user, skin_name, cape_name) = (
                             svc.paths.clone(),
                             svc.safe.clone(),
                             inst.clone(),
                             username.clone(),
                             play_skin.clone(),
+                            play_cape.clone(),
                         );
                         let note = tokio::task::spawn_blocking(move || {
-                            if skin_name.is_empty() {
-                                return crate::skinpack::apply(&paths, &safe, &inst2, &user, None);
-                            }
-                            let (img, arms) = crate::views::skins::load_skin(&paths, &skin_name)?;
-                            crate::skinpack::apply(&paths, &safe, &inst2, &user, Some((&skin_name, &img, arms)))
+                            let skin = if skin_name.is_empty() {
+                                None
+                            } else {
+                                Some(crate::views::skins::load_skin(&paths, &skin_name)?)
+                            };
+                            // A missing cape is not worth stopping the launch for.
+                            let cape = (!cape_name.is_empty())
+                                .then(|| crate::views::skins::capes::load_cape(&paths, &cape_name).ok())
+                                .flatten();
+                            crate::skinpack::apply(
+                                &paths,
+                                &safe,
+                                &inst2,
+                                &user,
+                                skin.as_ref().map(|(img, arms)| (skin_name.as_str(), img, *arms)),
+                                cape.as_ref().map(|img| (cape_name.as_str(), img)),
+                            )
                         })
                         .await
                         .unwrap_or_else(|e| Err(e.to_string()));

@@ -135,6 +135,16 @@ pub struct InstalledMod {
     pub sha1: String,
     pub size: u64,
     pub record: Option<ModRecord>,
+    /// Ids of the jar's own top-level mod(s).
+    pub main_ids: Vec<String>,
+    /// Every id the jar provides (its mods, `provides`, nested jars).
+    pub provides: Vec<String>,
+    /// Required mod ids, per loader.
+    pub depends: Vec<(LoaderKind, String)>,
+    /// Mods it refuses to run with.
+    pub breaks: Vec<(LoaderKind, String, crate::modcheck::VersionReq)>,
+    /// Minecraft versions it accepts.
+    pub mc_req: Vec<crate::modcheck::VersionReq>,
 }
 
 impl InstalledMod {
@@ -152,16 +162,24 @@ fn is_mod_file(name: &str) -> bool {
 /// opens jars that are new or changed (same size and modified time = same
 /// jar, also after a `.disabled` rename).
 const SCAN_CACHE: &str = "mclaunch-mods-scan.json";
+/// Bumped when [`ScanEntry`] gains fields, so old entries are re-read.
+const SCAN_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 struct ScanEntry {
+    v: u32,
     size: u64,
     mtime: u64,
     sha1: String,
     name: Option<String>,
     version: Option<String>,
-    #[serde(default)]
     loaders: Vec<LoaderKind>,
+    main_ids: Vec<String>,
+    provides: Vec<String>,
+    depends: Vec<(LoaderKind, String)>,
+    breaks: Vec<(LoaderKind, String, crate::modcheck::VersionReq)>,
+    mc_req: Vec<crate::modcheck::VersionReq>,
 }
 
 fn mtime_secs(meta: &std::fs::Metadata) -> u64 {
@@ -205,19 +223,30 @@ fn list_installed_with(safe: Option<&SafePath>, instance_dir: &Path) -> Vec<Inst
             let fs_meta = e.metadata().ok()?;
             let (size, mtime) = (fs_meta.len(), mtime_secs(&fs_meta));
             let base = base_name(&file).to_string();
-            let scan = match old.get(&base).filter(|c| c.size == size && c.mtime == mtime) {
+            let scan = match old
+                .get(&base)
+                .filter(|c| c.v == SCAN_VERSION && c.size == size && c.mtime == mtime) {
                 Some(c) => c.clone(),
                 None => {
                     changed = true;
                     let bytes = std::fs::read(e.path()).ok()?;
                     let meta = scan_jar(&bytes, &base);
+                    let mut provides = meta.ids;
+                    provides.sort();
+                    provides.dedup();
                     ScanEntry {
+                        v: SCAN_VERSION,
                         size,
                         mtime,
                         sha1: hash::sha1_bytes(&bytes),
                         name: meta.name,
                         version: meta.version,
                         loaders: meta.loaders,
+                        main_ids: meta.main_ids,
+                        provides,
+                        depends: meta.depends,
+                        breaks: meta.breaks,
+                        mc_req: meta.mc_req,
                     }
                 }
             };
@@ -242,6 +271,11 @@ fn list_installed_with(safe: Option<&SafePath>, instance_dir: &Path) -> Vec<Inst
                 size,
                 record,
                 file,
+                main_ids: scan.main_ids.clone(),
+                provides: scan.provides.clone(),
+                depends: scan.depends.clone(),
+                breaks: scan.breaks.clone(),
+                mc_req: scan.mc_req.clone(),
             })
         })
         .collect();
@@ -1452,6 +1486,34 @@ mod tests {
             "sodium.jar"
         );
         assert!(dir.join("mods/sodium.jar").is_file());
+    }
+
+    #[test]
+    fn scanned_jars_feed_the_checker() {
+        use crate::modcheck::{check, IssueKind};
+        let r = root();
+        let dir = r.paths.instance_dir("C");
+        std::fs::create_dir_all(dir.join("mods")).unwrap();
+        let put = |name: &str, json: &str| std::fs::write(dir.join("mods").join(name), jar(json)).unwrap();
+        put(
+            "iris.jar",
+            r#"{"id":"iris","name":"Iris","version":"1.7.0","depends":{"minecraft":">=1.20 <1.21","fabric-api":"*"},"breaks":{"optifabric":"*"}}"#,
+        );
+        put("optifabric.jar", r#"{"id":"optifabric","name":"OptiFabric","version":"1.14.3"}"#);
+        put("old.jar", r#"{"id":"old","name":"Old","version":"1","depends":{"minecraft":"1.16.5"}}"#);
+        let list = list_installed(&dir);
+        let iris = list.iter().find(|m| m.name == "Iris").unwrap();
+        assert_eq!(iris.main_ids, ["iris"]);
+        assert_eq!(iris.breaks.len(), 1);
+        let kinds: Vec<IssueKind> = check(&list, LoaderKind::Fabric, "1.20.1").iter().map(|i| i.kind).collect();
+        assert!(kinds.contains(&IssueKind::MissingDependency));
+        assert!(kinds.contains(&IssueKind::Incompatible));
+        assert!(kinds.contains(&IssueKind::WrongMinecraft));
+        assert_eq!(kinds.len(), 3, "{kinds:?}");
+        // The scan cache keeps the new fields.
+        let again = list_installed_cached(&r.safe, &dir);
+        let again2 = list_installed(&dir);
+        assert_eq!(again, again2);
     }
 
 }

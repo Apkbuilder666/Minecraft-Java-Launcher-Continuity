@@ -7,6 +7,7 @@
 pub mod content;
 pub mod forge;
 pub mod meta;
+pub mod modcheck;
 pub mod modloader;
 pub mod modpack;
 pub mod modrinth;

@@ -175,6 +175,9 @@ pub struct McApp {
     pub instance_dialog: Option<views::instances::InstanceDialog>,
     pub delete_dialog: Option<views::instances::DeleteDialog>,
     pub account_dialog: Option<views::accounts::AccountDialog>,
+    /// Launch paused because the mod checker found problems.
+    pub mod_check: Option<crate::modcheck::ModCheckDialog>,
+    pub update_ui: crate::selfupdate::UpdateUi,
     /// Required Java major per installed version id (0 = loading).
     pub version_java: HashMap<String, u32>,
     pub version_java_missing: HashSet<String>,
@@ -265,6 +268,8 @@ impl McApp {
             instance_dialog: None,
             delete_dialog: None,
             account_dialog: None,
+            mod_check: None,
+            update_ui: Default::default(),
             version_java: HashMap::new(),
             version_java_missing: HashSet::new(),
             game: None,
@@ -302,6 +307,13 @@ impl McApp {
         }
         if !open.is_empty() {
             app.import_files(open);
+        }
+        crate::selfupdate::cleanup_old_exe();
+        // (screenshots and autoplay skip it, unless a test server is given)
+        let automated = (app.screenshot.is_some() || app.autoplay)
+            && std::env::var_os("MCLAUNCH_UPDATE_URL").is_none();
+        if app.config.check_launcher_updates && !automated {
+            app.check_launcher_update(true);
         }
         app
     }
@@ -868,7 +880,9 @@ impl McApp {
         }
         let dialog_open = self.instance_dialog.is_some()
             || self.delete_dialog.is_some()
-            || self.account_dialog.is_some();
+            || self.account_dialog.is_some()
+            || self.mod_check.is_some()
+            || self.update_ui.open;
         if enter
             && self.screen == Screen::Play
             && !dialog_open
@@ -914,7 +928,12 @@ impl McApp {
             && dropped
                 .iter()
                 .all(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("jar")));
-        if self.screen == Screen::Skins && views::skins::skin_drop(&dropped) {
+        if self.screen == Screen::Skins
+            && self.skins_ui.mode == views::skins::Mode::Cape
+            && views::skins::all_png(&dropped)
+        {
+            self.import_cape_files(dropped);
+        } else if self.screen == Screen::Skins && views::skins::skin_drop(&dropped) {
             self.import_skin_files(dropped);
         } else if views::skins::all_png(&dropped) {
             self.screen = Screen::Skins;
@@ -1094,6 +1113,8 @@ impl eframe::App for McApp {
         views::instances::dialog(self, ctx);
         views::instances::delete_dialog(self, ctx);
         views::accounts::dialog(self, ctx);
+        crate::modcheck::dialog(self, ctx);
+        crate::selfupdate::dialog(self, ctx);
         self.toasts_ui(ctx);
         if self.game.is_some() || !self.running_servers.is_empty() {
             ctx.request_repaint_after(Duration::from_secs(1));

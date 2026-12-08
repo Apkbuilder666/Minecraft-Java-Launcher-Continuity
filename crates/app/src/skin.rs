@@ -274,6 +274,9 @@ struct BoxDef {
     inflate: f32,
     /// Mirror across x = 0 (legacy left limbs reuse the right-limb texture).
     mirror: bool,
+    /// Cape: turned to face backwards and hanging a little away from the
+    /// body at the bottom.
+    cape: bool,
 }
 
 fn boxes(legacy: bool, arms: ArmModel) -> Vec<BoxDef> {
@@ -288,6 +291,7 @@ fn boxes(legacy: bool, arms: ArmModel) -> Vec<BoxDef> {
             overlay_uv: Some((32, 0)),
             inflate: 0.5,
             mirror: false,
+            cape: false,
         },
         BoxDef {
             part: BodyPart::Body,
@@ -297,6 +301,7 @@ fn boxes(legacy: bool, arms: ArmModel) -> Vec<BoxDef> {
             overlay_uv: (!legacy).then_some((16, 32)),
             inflate: 0.25,
             mirror: false,
+            cape: false,
         },
         BoxDef {
             part: BodyPart::RightArm,
@@ -306,6 +311,7 @@ fn boxes(legacy: bool, arms: ArmModel) -> Vec<BoxDef> {
             overlay_uv: (!legacy).then_some((40, 32)),
             inflate: 0.25,
             mirror: false,
+            cape: false,
         },
         BoxDef {
             part: BodyPart::RightLeg,
@@ -315,6 +321,7 @@ fn boxes(legacy: bool, arms: ArmModel) -> Vec<BoxDef> {
             overlay_uv: (!legacy).then_some((0, 32)),
             inflate: 0.25,
             mirror: false,
+            cape: false,
         },
     ];
     if legacy {
@@ -326,6 +333,7 @@ fn boxes(legacy: bool, arms: ArmModel) -> Vec<BoxDef> {
             overlay_uv: None,
             inflate: 0.25,
             mirror: true,
+            cape: false,
         });
         v.push(BoxDef {
             part: BodyPart::LeftLeg,
@@ -335,6 +343,7 @@ fn boxes(legacy: bool, arms: ArmModel) -> Vec<BoxDef> {
             overlay_uv: None,
             inflate: 0.25,
             mirror: true,
+            cape: false,
         });
     } else {
         v.push(BoxDef {
@@ -345,6 +354,7 @@ fn boxes(legacy: bool, arms: ArmModel) -> Vec<BoxDef> {
             overlay_uv: Some((48, 48)),
             inflate: 0.25,
             mirror: false,
+            cape: false,
         });
         v.push(BoxDef {
             part: BodyPart::LeftLeg,
@@ -354,6 +364,7 @@ fn boxes(legacy: bool, arms: ArmModel) -> Vec<BoxDef> {
             overlay_uv: Some((0, 48)),
             inflate: 0.25,
             mirror: false,
+            cape: false,
         });
     }
     v
@@ -414,6 +425,16 @@ fn box_quads(b: &BoxDef, uv: (usize, usize), layer: Layer, inflate: f32, out: &m
                     }
                     n[0] = -n[0];
                 }
+                if b.cape {
+                    // Turn 180° (the design side faces away from the back),
+                    // then let the bottom swing out a little.
+                    for c in &mut corners {
+                        c[0] = -c[0];
+                        c[2] = -c[2] - (CAPE_TOP - c[1]) * CAPE_SWING;
+                    }
+                    n[0] = -n[0];
+                    n[2] = -n[2];
+                }
                 let center = scale(
                     add(add(corners[0], corners[1]), add(corners[2], corners[3])),
                     0.25,
@@ -432,6 +453,22 @@ fn box_quads(b: &BoxDef, uv: (usize, usize), layer: Layer, inflate: f32, out: &m
         }
     }
 }
+
+/// Height of the cape's top edge (the shoulders) in model pixels.
+const CAPE_TOP: f32 = 24.0;
+/// How far the cape leans back per pixel down.
+const CAPE_SWING: f32 = 0.12;
+
+/// Cape texture size: 64×32 (the same as a legacy skin).
+pub fn cape_image() -> SkinImage {
+    SkinImage::new(true)
+}
+
+/// The cape's outer side (the design you see from behind) in the cape
+/// texture.
+pub const CAPE_OUTER: FaceRect = FaceRect { u: 1, v: 1, w: 10, h: 16 };
+/// The side against the player's back.
+pub const CAPE_INNER: FaceRect = FaceRect { u: 12, v: 1, w: 10, h: 16 };
 
 /// Every skin pixel of the player model as a quad, plus a lookup for
 /// left/right mirror painting.
@@ -457,12 +494,35 @@ impl Model {
                 box_quads(&b, ouv, Layer::Overlay, b.inflate, &mut quads);
             }
         }
+        Self::from_quads(quads)
+    }
+
+    fn from_quads(quads: Vec<Quad>) -> Self {
         let mirror = quads
             .iter()
             .enumerate()
             .map(|(i, q)| ((q.part, q.layer, key(q.center)), i))
             .collect();
         Self { quads, mirror }
+    }
+
+    /// A cape (10×16×1 at texture 0,0) hanging from the shoulders of the
+    /// player model, behind the body.
+    pub fn cape() -> Self {
+        let b = BoxDef {
+            part: BodyPart::Body,
+            // before the 180° turn: x -5..5, z 2..3 -> after: z -3..-2
+            min: [-5.0, CAPE_TOP - 16.0, 2.1],
+            size: [10, 16, 1],
+            uv: (0, 0),
+            overlay_uv: None,
+            inflate: 0.0,
+            mirror: false,
+            cape: true,
+        };
+        let mut quads = Vec::new();
+        box_quads(&b, b.uv, Layer::Base, 0.0, &mut quads);
+        Self::from_quads(quads)
     }
 
     /// The quad on the other side of the model (x mirrored), if any.
@@ -554,6 +614,8 @@ impl Default for RenderOptions {
 /// A quad as drawn on screen, front-most last.
 #[derive(Debug, Clone, Copy)]
 pub struct Drawn {
+    /// Index of the model in the scene ([`render_scene`]); 0 for [`render`].
+    pub model: usize,
     pub quad: usize,
     pub pts: [Pos2; 4],
     /// Hidden overlay pixel drawn as a ghost (hit only when painting overlay).
@@ -578,6 +640,19 @@ pub fn render(
     rect: Rect,
     model: &Model,
     img: &SkinImage,
+    cam: &Camera,
+    opts: &RenderOptions,
+) -> Vec<Drawn> {
+    render_scene(painter, rect, &[(model, img)], cam, opts)
+}
+
+/// Draw several textured models together (depth sorted as one), e.g. a
+/// cape and the player wearing it. Only the first model can be picked and
+/// highlighted.
+pub fn render_scene(
+    painter: &egui::Painter,
+    rect: Rect,
+    scene: &[(&Model, &SkinImage)],
     cam: &Camera,
     opts: &RenderOptions,
 ) -> Vec<Drawn> {
@@ -612,7 +687,6 @@ pub fn render(
             center.y - v[1] / depth * focal,
         )
     };
-    let hide_hat = legacy_hat_hidden(img);
     let light = {
         let l = [0.35f32, 0.55, 0.75];
         let n = (l[0] * l[0] + l[1] * l[1] + l[2] * l[2]).sqrt();
@@ -621,12 +695,15 @@ pub fn render(
 
     struct Item {
         depth: f32,
+        model: usize,
         idx: usize,
         pts: [Pos2; 4],
         color: Color32,
         ghost: bool,
     }
-    let mut items: Vec<Item> = Vec::with_capacity(model.quads.len() / 2);
+    let mut items: Vec<Item> = Vec::new();
+    for (mi, (model, img)) in scene.iter().enumerate() {
+    let hide_hat = legacy_hat_hidden(img);
     for (idx, q) in model.quads.iter().enumerate() {
         if !opts.parts[q.part.index()] {
             continue;
@@ -675,11 +752,13 @@ pub fn render(
         let pts = q.corners.map(|p| project(view(add(p, off))));
         items.push(Item {
             depth: cam.distance - c[2],
+            model: mi,
             idx,
             pts,
             color,
             ghost,
         });
+    }
     }
     // painter's algorithm: far first
     items.sort_by(|a, b| b.depth.total_cmp(&a.depth));
@@ -705,8 +784,8 @@ pub fn render(
         clip.extend(shapes);
     }
     if !opts.highlight.is_empty() {
-        for it in &items {
-            let q = &model.quads[it.idx];
+        for it in items.iter().filter(|i| i.model == 0) {
+            let q = &scene[0].0.quads[it.idx];
             if opts.highlight.iter().any(|&(u, v, l)| q.u == u && q.v == v && q.layer == l) {
                 clip.add(egui::Shape::closed_line(
                     it.pts.to_vec(),
@@ -722,6 +801,7 @@ pub fn render(
     items
         .into_iter()
         .map(|i| Drawn {
+            model: i.model,
             quad: i.idx,
             pts: i.pts,
             ghost: i.ghost,
@@ -742,7 +822,7 @@ fn in_triangle(p: Pos2, a: Pos2, b: Pos2, c: Pos2) -> bool {
 /// The front-most quad under `pos`. `layer` restricts the hit to one
 /// layer; ghosts (invisible overlay pixels) only count for the overlay.
 pub fn pick(drawn: &[Drawn], model: &Model, pos: Pos2, layer: Option<Layer>) -> Option<usize> {
-    drawn.iter().rev().find_map(|d| {
+    drawn.iter().rev().filter(|d| d.model == 0).find_map(|d| {
         let q = &model.quads[d.quad];
         if let Some(l) = layer {
             if q.layer != l {

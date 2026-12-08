@@ -103,7 +103,7 @@ pub fn show(app: &mut McApp, ui: &mut Ui, ctx: &egui::Context) {
             ));
             ui.add_space(4.0);
             ui.label(widgets::dim(
-                "No telemetry. The network is only used for Mojang, mod loader, Modrinth and CurseForge endpoints, and only when needed.",
+                "No telemetry. The network is only used for Mojang, mod loader, Modrinth and CurseForge endpoints (and GitHub to look for launcher updates), and only when needed.",
                 &pal,
             ));
         });
@@ -115,6 +115,13 @@ pub fn show(app: &mut McApp, ui: &mut Ui, ctx: &egui::Context) {
                 ui.label("When the game starts");
                 ui.checkbox(&mut app.config.minimize_on_launch, "Minimize the launcher");
                 ui.end_row();
+                ui.label("Before a modded instance starts");
+                ui.checkbox(
+                    &mut app.config.check_mods_before_launch,
+                    "Check mods for conflicts and missing dependencies",
+                )
+                .on_hover_text("Never changes anything by itself: if problems are found, a window shows them with fixes you can click.");
+                ui.end_row();
                 ui.label("Default memory for new instances");
                 ui.add(
                     egui::Slider::new(&mut app.config.default_ram_mb, 1024..=16384)
@@ -123,6 +130,44 @@ pub fn show(app: &mut McApp, ui: &mut Ui, ctx: &egui::Context) {
                 );
                 ui.end_row();
             });
+        });
+        ui.add_space(10.0);
+        widgets::card(ui, &pal, |ui| {
+            ui.heading("Launcher updates");
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(format!("You have mclaunch v{}", mclaunch_core::LAUNCHER_VERSION));
+                if app.update_ui.checking {
+                    ui.spinner();
+                } else if ui.button("⟳ Check now").clicked() {
+                    app.check_launcher_update(false);
+                }
+                if let Some(r) = &app.update_ui.last_result {
+                    ui.label(widgets::dim(r, &pal));
+                }
+                if app.update_ui.available.is_some() && ui.button("Show update").clicked() {
+                    app.update_ui.open = true;
+                }
+            });
+            ui.checkbox(
+                &mut app.config.check_launcher_updates,
+                "Tell me when a new version is released (checked at startup)",
+            );
+            if !app.config.skipped_launcher_version.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.label(widgets::dim(
+                        format!("Skipped: v{}", app.config.skipped_launcher_version),
+                        &pal,
+                    ));
+                    if ui.small_button("Undo").clicked() {
+                        app.config.skipped_launcher_version.clear();
+                    }
+                });
+            }
+            ui.label(widgets::dim(
+                "Updates come from the project's GitHub releases. The launcher only asks: nothing is downloaded or replaced until you click Update now.",
+                &pal,
+            ));
         });
         ui.add_space(10.0);
         widgets::card(ui, &pal, |ui| {

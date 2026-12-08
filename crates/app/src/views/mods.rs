@@ -54,6 +54,10 @@ pub struct ModsUi {
     pub confirm_remove: Option<(String, String)>,
     /// The "choose version" window.
     pub picker: Option<Picker>,
+    /// What the conflict / dependency checker found in `installed`.
+    pub issues: Vec<mclaunch_loaders::modcheck::Issue>,
+    /// The issue list is expanded.
+    pub issues_open: bool,
 }
 
 /// Minecraft version → compatible loader → mod version.
@@ -164,6 +168,8 @@ impl Default for ModsUi {
             installing: HashMap::new(),
             confirm_remove: None,
             picker: None,
+            issues: Vec::new(),
+            issues_open: false,
         }
     }
 }
@@ -201,13 +207,14 @@ impl McApp {
                 if let Ok(installed) = res {
                     app.mods_ui.installed = installed;
                     app.mods_ui.loaded_for = Some(target);
+                    app.recheck_mods();
                 }
             });
         });
     }
 
     /// Rename one jar and update the list in place (no rescan).
-    fn set_mod_enabled(&mut self, file: String, enabled: bool) {
+    pub(crate) fn set_mod_enabled(&mut self, file: String, enabled: bool) {
         let svc = self.services().clone();
         let Some(ModsTarget::Instance(n)) = self.mods_ui.target.clone() else { return };
         match mods::set_enabled(&svc.safe, &svc.paths.instance_dir(&n), &file, enabled) {
@@ -219,6 +226,7 @@ impl McApp {
                 if let Some(u) = self.mods_ui.updates.remove(&file) {
                     self.mods_ui.updates.insert(new_name, u);
                 }
+                self.recheck_mods();
             }
             Err(e) => {
                 self.toast(ToastKind::Error, e.to_string());
@@ -300,7 +308,7 @@ impl McApp {
         });
     }
 
-    fn install_mod(&mut self, project: ProjectRef) {
+    pub(crate) fn install_mod(&mut self, project: ProjectRef) {
         let Some(target) = self.mods_ui.target.clone() else {
             return;
         };
@@ -484,6 +492,8 @@ enum Action {
     Versions(ProjectRef, String),
     InstallPicked,
     ClosePicker,
+    Fix(mclaunch_loaders::modcheck::Fix),
+    Recheck,
 }
 
 fn target_label(app: &McApp, t: &ModsTarget) -> String {
@@ -675,6 +685,14 @@ fn body(app: &mut McApp, ui: &mut Ui, browse_mode: bool) {
             Action::Versions(p, page) => app.open_picker(p, page),
             Action::InstallPicked => app.install_picked(),
             Action::ClosePicker => app.mods_ui.picker = None,
+            Action::Fix(f) => {
+                let ModsTarget::Instance(n) = &target;
+                app.apply_mod_fix(&n.clone(), f);
+            }
+            Action::Recheck => {
+                app.mods_ui.issues_open = true;
+                app.refresh_mods();
+            }
             Action::Url(u) => {
                 if let Err(e) = open::that_detached(&u) {
                     app.toast(ToastKind::Error, format!("Cannot open {u}: {e}"));
@@ -719,6 +737,9 @@ fn installed_tab(app: &mut McApp, ui: &mut Ui, actions: &mut Vec<Action>) {
     if st.loading && st.installed.is_empty() {
         ui.spinner();
         return;
+    }
+    if !st.installed.is_empty() {
+        issues_banner(ui, &pal, st, actions);
     }
     if st.installed.is_empty() {
         widgets::card(ui, &pal, |ui| {
@@ -799,6 +820,51 @@ fn installed_tab(app: &mut McApp, ui: &mut Ui, actions: &mut Vec<Action>) {
                     }
                 });
         });
+}
+
+/// "✔ No problems" / "✖ 2 problems — Show" above the mod list.
+fn issues_banner(ui: &mut Ui, pal: &crate::theme::Palette, st: &mut ModsUi, actions: &mut Vec<Action>) {
+    use mclaunch_loaders::modcheck::Severity;
+    let problems = st.issues.iter().any(|i| i.severity == Severity::Problem);
+    widgets::card(ui, pal, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            if st.issues.is_empty() {
+                ui.label(RichText::new("✔").color(pal.accent).strong());
+                ui.label(widgets::dim(
+                    "No conflicts or missing dependencies found",
+                    pal,
+                ));
+            } else {
+                let (icon, color) = if problems { ("✖", pal.danger) } else { ("⚠", pal.warn) };
+                ui.label(RichText::new(icon).color(color).strong());
+                ui.label(RichText::new(crate::modcheck::summary(&st.issues)).strong().color(color));
+                let label = if st.issues_open { "Hide" } else { "Show" };
+                if ui.small_button(label).clicked() {
+                    st.issues_open = !st.issues_open;
+                }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .small_button("🔍 Check mods")
+                    .on_hover_text("Rescans the jars: duplicates, wrong loader or Minecraft version, missing or disabled dependencies, incompatible mods")
+                    .clicked()
+                {
+                    actions.push(Action::Recheck);
+                }
+            });
+        });
+        if st.issues_open && !st.issues.is_empty() {
+            ui.add_space(6.0);
+            let mut fixes = Vec::new();
+            egui::ScrollArea::vertical()
+                .id_salt("mod_issues_scroll")
+                .max_height(220.0)
+                .show(ui, |ui| crate::modcheck::issue_list(ui, pal, &st.issues, &mut fixes));
+            actions.extend(fixes.into_iter().map(Action::Fix));
+        }
+    });
+    ui.add_space(6.0);
 }
 
 fn browse_tab(app: &mut McApp, ui: &mut Ui, inst: Option<&InstanceConfig>, actions: &mut Vec<Action>) {

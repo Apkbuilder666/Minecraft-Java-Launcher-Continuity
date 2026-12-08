@@ -20,7 +20,7 @@
 pub mod create;
 pub mod curseforge;
 mod read;
-mod scan;
+pub(crate) mod scan;
 
 use std::collections::BTreeSet;
 use std::io::Read;

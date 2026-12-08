@@ -18,6 +18,26 @@ use crate::widgets;
 
 const MAX_UNDO: usize = 200;
 
+pub mod capes;
+
+/// What the editor works on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    #[default]
+    Skin,
+    Cape,
+}
+
+/// The open document of the current mode (skin or cape), as `Option<&mut Editing>`.
+macro_rules! doc_mut {
+    ($st:expr) => {
+        match $st.mode {
+            Mode::Skin => $st.editing.as_mut(),
+            Mode::Cape => $st.cape.editing.as_mut(),
+        }
+    };
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
     Pencil,
@@ -44,8 +64,8 @@ impl Tool {
             Tool::Eraser => "✖ Eraser",
             Tool::Fill => "■ Fill",
             Tool::Picker => "✚ Pick",
-            Tool::Darken => "▼ Darken",
-            Tool::Lighten => "▲ Lighten",
+            Tool::Darken => "🔽 Darken",
+            Tool::Lighten => "🔼 Lighten",
         }
     }
 
@@ -142,14 +162,20 @@ enum Pending {
     Overwrite,
     Delete(String),
     ToLegacy,
+    OverwriteCape,
+    DeleteCape(String),
 }
 
 enum AfterDiscard {
     Open(String),
     New,
+    OpenCape(String),
+    NewCape(String, SkinImage),
 }
 
 pub struct SkinsUi {
+    pub mode: Mode,
+    pub cape: capes::CapeState,
     loaded: bool,
     pub library: Vec<SkinEntry>,
     models: HashMap<(bool, ArmModel), Arc<Model>>,
@@ -183,6 +209,8 @@ pub struct SkinsUi {
 impl Default for SkinsUi {
     fn default() -> Self {
         Self {
+            mode: Mode::Skin,
+            cape: Default::default(),
             loaded: false,
             library: Vec::new(),
             models: HashMap::new(),
@@ -599,20 +627,39 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
             }
         }
     }
+    // developer aid (screenshots): start in cape mode
+    if app.skins_ui.mode == Mode::Skin && !app.skins_ui.cape.loaded && std::env::var_os("MCLAUNCH_SKIN_MODE").is_some_and(|m| m == "cape") {
+        app.set_skin_mode(Mode::Cape);
+    }
     shortcuts(app, ui);
     let pal = app.pal;
 
     ui.horizontal(|ui| {
         widgets::pixel_heading(ui, "Skins", 16.0);
-        ui.label(widgets::dim("3D skin editor", &pal));
+        ui.add_space(8.0);
+        let mut mode = app.skins_ui.mode;
+        ui.selectable_value(&mut mode, Mode::Skin, "👤 Skin");
+        ui.selectable_value(&mut mode, Mode::Cape, "🚩 Cape");
+        if mode != app.skins_ui.mode {
+            app.set_skin_mode(mode);
+        }
+        ui.label(widgets::dim(
+            if app.skins_ui.mode == Mode::Cape { "3D cape editor" } else { "3D skin editor" },
+            &pal,
+        ));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui.button("📂 Open skins/ folder").clicked() {
-                let dir = app.services().paths.skins_dir();
+            let cape = app.skins_ui.mode == Mode::Cape;
+            if ui.button(if cape { "📂 Open capes/ folder" } else { "📂 Open skins/ folder" }).clicked() {
+                let dir = if cape { app.services().paths.capes_dir() } else { app.services().paths.skins_dir() };
                 let _ = app.services().safe.create_dir_all(&dir);
                 open_path(app, &dir);
             }
             if ui.button("⟳ Reload").clicked() {
-                app.reload_skins();
+                if cape {
+                    app.reload_capes();
+                } else {
+                    app.reload_skins();
+                }
             }
         });
     });
@@ -633,20 +680,32 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
         egui::pos2(right.min.x - gap, full.max.y),
     );
     let mut child = |r: egui::Rect| ui.new_child(egui::UiBuilder::new().max_rect(r).layout(Layout::top_down(Align::Min)));
+    let cape = app.skins_ui.mode == Mode::Cape;
     let mut lui = child(left);
-    library_panel(app, &mut lui);
+    if cape {
+        capes::library_panel(app, &mut lui);
+    } else {
+        library_panel(app, &mut lui);
+    }
     let mut cui = child(center);
     viewport(app, &mut cui);
     let mut rui = child(right);
     egui::ScrollArea::vertical()
         .id_salt("skins_tools")
         .auto_shrink([false, false])
-        .show(&mut rui, |ui| tools_panel(app, ui));
+        .show(&mut rui, |ui| {
+            if cape {
+                capes::tools_panel(app, ui);
+            } else {
+                tools_panel(app, ui);
+            }
+        });
     ui.allocate_rect(full, Sense::hover());
 
     new_dialog(app, ui.ctx());
     pending_dialog(app, ui.ctx());
     gallery(app, ui.ctx());
+    capes::templates_window(app, ui.ctx());
 }
 
 fn shortcuts(app: &mut McApp, ui: &mut Ui) {
@@ -675,7 +734,7 @@ fn shortcuts(app: &mut McApp, ui: &mut Ui) {
             },
         )
     });
-    if let Some(ed) = &mut app.skins_ui.editing {
+    if let Some(ed) = doc_mut!(app.skins_ui) {
         if undo {
             ed.undo();
         }
@@ -687,7 +746,10 @@ fn shortcuts(app: &mut McApp, ui: &mut Ui) {
         app.skins_ui.tool = t;
     }
     if save {
-        app.save_current_skin(false);
+        match app.skins_ui.mode {
+            Mode::Skin => app.save_current_skin(false),
+            Mode::Cape => app.save_current_cape(false),
+        }
     }
 }
 
@@ -852,7 +914,7 @@ fn flood_fill(img: &mut SkinImage, face: skin::FaceRect, u: usize, v: usize, col
 /// Apply the current tool to one model pixel (and its mirror).
 fn apply_tool(ui_state: &mut SkinsUi, model: &Model, qi: usize, alt: bool) {
     let tool = if alt { Tool::Picker } else { ui_state.tool };
-    let Some(ed) = ui_state.editing.as_mut() else {
+    let Some(ed) = doc_mut!(ui_state) else {
         return;
     };
     let q = model.quads[qi];
@@ -922,16 +984,32 @@ fn apply_tool(ui_state: &mut SkinsUi, model: &Model, qi: usize, alt: bool) {
 
 fn viewport(app: &mut McApp, ui: &mut Ui) {
     let pal = app.pal;
-    let Some((legacy, arms)) = app
-        .skins_ui
-        .editing
-        .as_ref()
-        .map(|e| (e.image.is_legacy(), e.arms))
-    else {
-        ui.label("No skin open.");
-        return;
+    let cape_mode = app.skins_ui.mode == Mode::Cape;
+    // The player model (and skin) the cape is shown on, in cape mode.
+    let player: Option<(Arc<Model>, SkinImage)> = if cape_mode && app.skins_ui.cape.show_player {
+        let (img, arms) = app.cape_preview_skin();
+        Some((app.skins_ui.model(img.is_legacy(), arms), img))
+    } else {
+        None
     };
-    let model = app.skins_ui.model(legacy, arms);
+    let model = if cape_mode {
+        if app.skins_ui.cape.editing.is_none() {
+            ui.label("No cape open. Make a new one or pick a template.");
+            return;
+        }
+        app.skins_ui.cape.model.clone()
+    } else {
+        let Some((legacy, arms)) = app
+            .skins_ui
+            .editing
+            .as_ref()
+            .map(|e| (e.image.is_legacy(), e.arms))
+        else {
+            ui.label("No skin open.");
+            return;
+        };
+        app.skins_ui.model(legacy, arms)
+    };
     let size = egui::vec2(ui.available_width(), ui.available_height() - 52.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
     let st = &mut app.skins_ui;
@@ -964,7 +1042,7 @@ fn viewport(app: &mut McApp, ui: &mut Ui) {
             st.stroke = true;
             st.stroke_done.clear();
             st.last_pointer = None;
-            if let Some(ed) = &mut st.editing {
+            if let Some(ed) = doc_mut!(st) {
                 ed.checkpoint();
             }
         } else {
@@ -974,7 +1052,7 @@ fn viewport(app: &mut McApp, ui: &mut Ui) {
     if !down {
         if st.stroke {
             // drop an empty undo step
-            if let Some(ed) = &mut st.editing {
+            if let Some(ed) = doc_mut!(st) {
                 if ed.undo.last() == Some(&ed.image) {
                     ed.undo.pop();
                 } else {
@@ -1035,32 +1113,54 @@ fn viewport(app: &mut McApp, ui: &mut Ui) {
             }
         }
     }
-    let opts = RenderOptions {
-        show_base: st.show_base,
-        show_overlay: st.show_overlay,
-        parts: st.parts,
-        spread: st.spread,
-        ghost_overlay: st.paint_layer == PaintLayer::Overlay,
-        grid: st.grid,
-        highlight,
-        background: Some(pal.panel),
+    let opts = if cape_mode {
+        RenderOptions {
+            grid: st.grid,
+            highlight,
+            background: None,
+            ..Default::default()
+        }
+    } else {
+        RenderOptions {
+            show_base: st.show_base,
+            show_overlay: st.show_overlay,
+            parts: st.parts,
+            spread: st.spread,
+            ghost_overlay: st.paint_layer == PaintLayer::Overlay,
+            grid: st.grid,
+            highlight,
+            background: None,
+        }
     };
-    let Some(ed) = &st.editing else { return };
-    // subtle floor shadow
+    let ed = match st.mode {
+        Mode::Skin => st.editing.as_ref(),
+        Mode::Cape => st.cape.editing.as_ref(),
+    };
+    let Some(ed) = ed else { return };
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 8.0, pal.panel);
-    st.last_drawn = skin::render(&painter, rect, &model, &ed.image, &st.camera, &RenderOptions { background: None, ..opts });
+    let mut scene: Vec<(&Model, &SkinImage)> = vec![(&model, &ed.image)];
+    if let Some((m, img)) = &player {
+        scene.push((m, img));
+    }
+    st.last_drawn = skin::render_scene(&painter, rect, &scene, &st.camera, &opts);
 
     if let Some(qi) = hit {
         let q = model.quads[qi];
         let c = ed.image.get(q.u, q.v);
-        let layer = if q.layer == Layer::Base { "base" } else { "overlay" };
+        let layer = if cape_mode {
+            if skin::CAPE_OUTER.contains(q.u, q.v) { "outside" } else if skin::CAPE_INNER.contains(q.u, q.v) { "inside" } else { "edge" }
+        } else if q.layer == Layer::Base {
+            "base"
+        } else {
+            "overlay"
+        };
         painter.text(
             rect.left_bottom() + egui::vec2(10.0, -10.0),
             egui::Align2::LEFT_BOTTOM,
             format!(
                 "{} · {layer} · pixel {},{} · #{:02X}{:02X}{:02X}{}",
-                q.part.label(),
+                if cape_mode { "Cape" } else { q.part.label() },
                 q.u,
                 q.v,
                 c[0],
@@ -1090,7 +1190,7 @@ fn viewport(app: &mut McApp, ui: &mut Ui) {
             }
         }
         if ui.small_button("⟲ Reset").clicked() {
-            app.skins_ui.camera = Camera::default();
+            app.skins_ui.camera = if cape_mode { capes::back_camera() } else { Camera::default() };
         }
     });
 }
@@ -1236,46 +1336,7 @@ fn tools_panel(app: &mut McApp, ui: &mut Ui) {
     });
     ui.add_space(8.0);
 
-    widgets::card(ui, &pal, |ui| {
-        ui.label(RichText::new("Colour").strong());
-        ui.horizontal(|ui| {
-            let mut c = Color32::from_rgba_unmultiplied(st.color[0], st.color[1], st.color[2], st.color[3]);
-            if egui::color_picker::color_edit_button_srgba(ui, &mut c, egui::color_picker::Alpha::OnlyBlend).changed() {
-                st.color = c.to_srgba_unmultiplied();
-            }
-            let mut hex = format!("#{:02X}{:02X}{:02X}", st.color[0], st.color[1], st.color[2]);
-            if ui.add(egui::TextEdit::singleline(&mut hex).desired_width(80.0).font(egui::TextStyle::Monospace)).changed() {
-                if let Some(rgb) = parse_hex(&hex) {
-                    st.color = [rgb[0], rgb[1], rgb[2], st.color[3]];
-                }
-            }
-        });
-        if st.color[3] < 255 {
-            ui.label(widgets::dim("Transparent colours only show on the overlay.", &pal));
-        }
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
-            for rgb in PALETTE {
-                let c = [rgb[0], rgb[1], rgb[2], 255];
-                if swatch(ui, c, st.color == c).clicked() {
-                    st.color = c;
-                }
-            }
-        });
-        if !st.recent.is_empty() {
-            ui.add_space(4.0);
-            ui.label(widgets::dim("Recent", &pal));
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
-                for c in st.recent.clone() {
-                    if swatch(ui, c, st.color == c).clicked() {
-                        st.color = c;
-                    }
-                }
-            });
-        }
-    });
+    colour_card(ui, &pal, st);
     ui.add_space(8.0);
 
     widgets::card(ui, &pal, |ui| {
@@ -1325,6 +1386,51 @@ fn tools_panel(app: &mut McApp, ui: &mut Ui) {
     if export {
         app.export_skin();
     }
+}
+
+/// The colour picker, palette and recent colours.
+fn colour_card(ui: &mut Ui, pal: &crate::theme::Palette, st: &mut SkinsUi) {
+    let pal = *pal;
+    widgets::card(ui, &pal, |ui| {
+        ui.label(RichText::new("Colour").strong());
+        ui.horizontal(|ui| {
+            let mut c = Color32::from_rgba_unmultiplied(st.color[0], st.color[1], st.color[2], st.color[3]);
+            if egui::color_picker::color_edit_button_srgba(ui, &mut c, egui::color_picker::Alpha::OnlyBlend).changed() {
+                st.color = c.to_srgba_unmultiplied();
+            }
+            let mut hex = format!("#{:02X}{:02X}{:02X}", st.color[0], st.color[1], st.color[2]);
+            if ui.add(egui::TextEdit::singleline(&mut hex).desired_width(80.0).font(egui::TextStyle::Monospace)).changed() {
+                if let Some(rgb) = parse_hex(&hex) {
+                    st.color = [rgb[0], rgb[1], rgb[2], st.color[3]];
+                }
+            }
+        });
+        if st.color[3] < 255 {
+            ui.label(widgets::dim("Transparent colours only show on the overlay.", &pal));
+        }
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
+            for rgb in PALETTE {
+                let c = [rgb[0], rgb[1], rgb[2], 255];
+                if swatch(ui, c, st.color == c).clicked() {
+                    st.color = c;
+                }
+            }
+        });
+        if !st.recent.is_empty() {
+            ui.add_space(4.0);
+            ui.label(widgets::dim("Recent", &pal));
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
+                for c in st.recent.clone() {
+                    if swatch(ui, c, st.color == c).clicked() {
+                        st.color = c;
+                    }
+                }
+            });
+        }
+    });
 }
 
 fn parse_hex(s: &str) -> Option<[u8; 3]> {
@@ -1415,8 +1521,24 @@ fn pending_dialog(app: &mut McApp, ctx: &egui::Context) {
     let (title, text, ok) = match pending {
         Pending::Discard(_) => (
             "Unsaved changes",
-            "This skin has changes that are not saved. Discard them?".to_string(),
+            format!(
+                "This {} has changes that are not saved. Discard them?",
+                if app.skins_ui.mode == Mode::Cape { "cape" } else { "skin" }
+            ),
             "Discard changes",
+        ),
+        Pending::OverwriteCape => (
+            "Replace cape?",
+            format!(
+                "A cape named \"{}\" already exists. Replace it?",
+                app.skins_ui.cape.editing.as_ref().map(|e| e.name.trim()).unwrap_or_default()
+            ),
+            "Replace",
+        ),
+        Pending::DeleteCape(n) => (
+            "Delete cape?",
+            format!("Move \"{n}\" to the recycle bin?"),
+            "Delete",
         ),
         Pending::Overwrite => (
             "Replace skin?",
@@ -1465,7 +1587,11 @@ fn pending_dialog(app: &mut McApp, ctx: &egui::Context) {
         Pending::Discard(after) => match *after {
             AfterDiscard::Open(n) => app.open_skin(&n),
             AfterDiscard::New => open_new_dialog(app),
+            AfterDiscard::OpenCape(n) => app.open_cape(&n),
+            AfterDiscard::NewCape(name, img) => app.new_cape(name, img),
         },
+        Pending::OverwriteCape => app.save_current_cape(true),
+        Pending::DeleteCape(n) => app.delete_cape(&n),
         Pending::Overwrite => app.save_current_skin(true),
         Pending::Delete(n) => app.delete_skin(&n),
         Pending::ToLegacy => {

@@ -106,6 +106,13 @@ pub fn accent_button(ui: &mut Ui, pal: &Palette, text: &str) -> Response {
     )
 }
 
+/// [`accent_button`] as a widget, for `ui.add_enabled`.
+pub fn accent_button_widget(pal: &Palette, text: &str) -> egui::Button<'static> {
+    egui::Button::new(RichText::new(text.to_string()).color(pal.accent_text).strong())
+        .fill(pal.accent)
+        .corner_radius(CornerRadius::same(8))
+}
+
 /// The big PLAY button.
 pub fn play_button(ui: &mut Ui, pal: &Palette, label: &str, enabled: bool) -> Response {
     let size = Vec2::new(280.0_f32.min(ui.available_width()), 64.0);
