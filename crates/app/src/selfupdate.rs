@@ -1,8 +1,10 @@
 //! Launcher self-update from the project's GitHub releases.
 //!
-//! Releases are tagged `vX.Y.Z`. At startup (if allowed in Settings) the
-//! launcher asks GitHub for its releases and, when a tag is newer than the
-//! running version, shows a window asking whether to update. Nothing is
+//! At startup (if allowed in Settings) the launcher asks GitHub for the
+//! repository's **Latest release** (the one GitHub marks "Latest") and, when
+//! that is not the version running, shows a window asking whether to update.
+//! Tags are not compared to find the newest one: whichever release is marked
+//! Latest on GitHub is the one offered. Nothing is
 //! downloaded or replaced unless the user clicks **Update now**; then the
 //! file for this platform is downloaded, checked (size and, when GitHub
 //! gives one, SHA-256), and swapped in next to the old program, which is
@@ -24,10 +26,10 @@ use crate::widgets;
 /// GitHub repository the releases come from.
 pub const REPO: &str = "Apkbuilder666/Minecraft-Java-Launcher-Continuity";
 
-/// Release list URL (`MCLAUNCH_UPDATE_URL` overrides it, for testing).
-fn releases_url() -> String {
+/// The Latest release URL (`MCLAUNCH_UPDATE_URL` overrides it, for testing).
+fn latest_url() -> String {
     std::env::var("MCLAUNCH_UPDATE_URL")
-        .unwrap_or_else(|_| format!("https://api.github.com/repos/{REPO}/releases?per_page=30"))
+        .unwrap_or_else(|_| format!("https://api.github.com/repos/{REPO}/releases/latest"))
 }
 
 pub fn releases_page() -> String {
@@ -66,15 +68,6 @@ pub fn parse_version(tag: &str) -> Option<(u64, u64, u64, u64)> {
         return None;
     }
     Some((a, b, c, hotfix))
-}
-
-/// `1.2.0` or `1.2.0-hotfix` (as the tag and file names write it).
-fn version_text(v: (u64, u64, u64, u64)) -> String {
-    match v.3 {
-        0 => format!("{}.{}.{}", v.0, v.1, v.2),
-        1 => format!("{}.{}.{}-hotfix", v.0, v.1, v.2),
-        n => format!("{}.{}.{}-hotfix{n}", v.0, v.1, v.2),
-    }
 }
 
 /// Start of this build's release file name (as made by the release workflow).
@@ -146,23 +139,35 @@ pub struct Asset {
     pub sha256: Option<String>,
 }
 
-/// The newest published release newer than `current`, for `prefix`.
-pub fn newest(releases: &[GhRelease], current: &str, prefix: Option<&str>) -> Option<Release> {
-    let cur = parse_version(current)?;
-    let (r, v) = releases
-        .iter()
-        .filter(|r| !r.draft && !r.prerelease)
-        .filter_map(|r| parse_version(&r.tag_name).map(|v| (r, v)))
-        .filter(|(_, v)| *v > cur)
-        .max_by_key(|(_, v)| *v)?;
-    let version = version_text(v);
+/// `v1.2.1` → `1.2.1`.
+fn tag_version(tag: &str) -> String {
+    let t = tag.trim();
+    t.strip_prefix(['v', 'V']).unwrap_or(t).to_string()
+}
+
+/// The Latest release, if it is not the version running. A running version
+/// that is newer than it (a build of your own) is not offered an older one.
+pub fn offer(latest: &GhRelease, current: &str, prefix: Option<&str>) -> Option<Release> {
+    if latest.draft || latest.prerelease {
+        return None;
+    }
+    let version = tag_version(&latest.tag_name);
+    if version.is_empty() || version.eq_ignore_ascii_case(tag_version(current).as_str()) {
+        return None;
+    }
+    if let (Some(cur), Some(new)) = (parse_version(current), parse_version(&version)) {
+        if cur >= new {
+            return None;
+        }
+    }
     let asset = prefix.and_then(|p| {
         let want = asset_name(p, &version);
         // Exact name first, else any file for this platform.
-        r.assets
+        latest
+            .assets
             .iter()
             .find(|a| a.name == want)
-            .or_else(|| r.assets.iter().find(|a| a.name.starts_with(p)))
+            .or_else(|| latest.assets.iter().find(|a| a.name.starts_with(p)))
             .map(|a| Asset {
                 name: a.name.clone(),
                 url: a.browser_download_url.clone(),
@@ -175,31 +180,35 @@ pub fn newest(releases: &[GhRelease], current: &str, prefix: Option<&str>) -> Op
             })
     });
     Some(Release {
-        title: r.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("mclaunch v{version}")),
-        notes: r.body.clone().unwrap_or_default(),
-        page: if r.html_url.is_empty() { releases_page() } else { r.html_url.clone() },
+        title: latest.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("mclaunch v{version}")),
+        notes: latest.body.clone().unwrap_or_default(),
+        page: if latest.html_url.is_empty() { releases_page() } else { latest.html_url.clone() },
         version,
         asset,
     })
 }
 
-/// Ask GitHub for a newer release.
+/// Ask GitHub for its Latest release; `Some` when it is an update.
 pub async fn check(http: &Http) -> anyhow::Result<Option<Release>> {
     if http.is_offline() {
         anyhow::bail!("offline mode is on");
     }
     let resp = http
         .client()
-        .get(releases_url())
+        .get(latest_url())
         .header("Accept", "application/vnd.github+json")
         .send()
         .await?;
     let status = resp.status();
+    // No release published yet.
+    if status.as_u16() == 404 {
+        return Ok(None);
+    }
     if !status.is_success() {
         anyhow::bail!("GitHub answered HTTP {}", status.as_u16());
     }
-    let list: Vec<GhRelease> = resp.json().await?;
-    Ok(newest(&list, LAUNCHER_VERSION, platform_prefix()))
+    let latest: GhRelease = resp.json().await?;
+    Ok(offer(&latest, LAUNCHER_VERSION, platform_prefix()))
 }
 
 // ------------------------------------------------------------ download
@@ -605,35 +614,35 @@ mod tests {
         assert_eq!(parse_version("1.2.0-hotfix2"), Some((1, 2, 0, 2)));
         assert!(parse_version("v1.2.0-hotfix") > parse_version("v1.2.0"));
         assert!(parse_version("v1.2.0-hotfix") < parse_version("v1.2.1"));
-        assert_eq!(version_text((1, 2, 0, 1)), "1.2.0-hotfix");
         assert_eq!(parse_version("latest"), None);
         assert!(parse_version("v1.1.10") > parse_version("v1.1.9"));
     }
 
     #[test]
-    fn picks_the_newest_newer_release() {
+    fn offers_the_latest_release_when_it_differs() {
         let p = "mclaunch-windows-x64";
-        let mut draft = rel("v9.0.0", &[]);
-        draft.draft = true;
-        let mut pre = rel("v8.0.0", &[]);
-        pre.prerelease = true;
-        let list = vec![
-            rel("v1.1.6", &["mclaunch-windows-x64-v1.1.6.zip"]),
-            rel("v1.1.10", &["mclaunch-linux-x64-v1.1.10.tar.gz", "mclaunch-windows-x64-v1.1.10.zip"]),
-            rel("v1.1.9", &["mclaunch-windows-x64-v1.1.9.zip"]),
-            draft,
-            pre,
-        ];
-        let r = newest(&list, "1.1.7", Some(p)).unwrap();
-        assert_eq!(r.version, "1.1.10");
+        let latest = rel("v1.2.1", &["mclaunch-linux-x64-v1.2.1.tar.gz", "mclaunch-windows-x64-v1.2.1.zip"]);
+        let r = offer(&latest, "1.2.0", Some(p)).unwrap();
+        assert_eq!(r.version, "1.2.1");
         let a = r.asset.unwrap();
-        assert_eq!(a.name, "mclaunch-windows-x64-v1.1.10.zip");
+        assert_eq!(a.name, "mclaunch-windows-x64-v1.2.1.zip");
         assert_eq!(a.sha256.as_deref(), Some("abcd"));
-        assert!(newest(&list, "1.1.10", Some(p)).is_none(), "already newest");
-        assert!(newest(&list, "2.0.0", Some(p)).is_none());
-        // A release without a file for this platform is still offered.
-        let r = newest(&list[..2], "1.1.7", Some("mclaunch-macos-intel")).unwrap();
-        assert!(r.asset.is_none());
+        // Already running it: nothing to offer.
+        assert!(offer(&latest, "1.2.1", Some(p)).is_none());
+        // Not decided by comparing tags: an odd tag marked Latest is offered.
+        let odd = rel("spring-update", &["mclaunch-windows-x64-spring.zip"]);
+        let r = offer(&odd, "1.2.1", Some(p)).unwrap();
+        assert_eq!(r.version, "spring-update");
+        assert_eq!(r.asset.unwrap().name, "mclaunch-windows-x64-spring.zip");
+        // A hotfix build is offered the release that replaced it.
+        assert!(offer(&latest, "1.2.0-hotfix", Some(p)).is_some());
+        // A build newer than the Latest release is not sent back.
+        assert!(offer(&latest, "1.3.0", Some(p)).is_none());
+        // No file for this computer: still offered (the page has it).
+        assert!(offer(&latest, "1.2.0", Some("mclaunch-macos-intel")).unwrap().asset.is_none());
+        let mut draft = latest.clone();
+        draft.draft = true;
+        assert!(offer(&draft, "1.2.0", Some(p)).is_none());
     }
 
     fn tar_gz(name: &str, data: &[u8]) -> Vec<u8> {
@@ -719,12 +728,12 @@ mod tests {
         let sha = format!("{:x}", sha2::Sha256::digest(&archive));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let json = serde_json::json!([{
+        let json = serde_json::json!({
             "tag_name": "v99.0.0", "name": "mclaunch v99.0.0", "body": "big update",
             "html_url": "", "draft": false, "prerelease": false,
             "assets": [{"name": archive_name, "browser_download_url": format!("http://{addr}/file"),
                         "size": archive.len(), "digest": format!("sha256:{sha}")}]
-        }])
+        })
         .to_string();
         let archive2 = archive.clone();
         tokio::spawn(async move {
@@ -741,11 +750,11 @@ mod tests {
             }
         });
         let http = Http::new(false).unwrap();
-        let list: Vec<GhRelease> = http
-            .get_json(&format!("http://{addr}/releases"))
+        let latest: GhRelease = http
+            .get_json(&format!("http://{addr}/releases/latest"))
             .await
             .unwrap();
-        let r = newest(&list, LAUNCHER_VERSION, Some(prefix)).unwrap();
+        let r = offer(&latest, LAUNCHER_VERSION, Some(prefix)).unwrap();
         assert_eq!(r.version, "99.0.0");
         let got = download(&http, r.asset.as_ref().unwrap(), &mclaunch_core::progress::noop_progress())
             .await

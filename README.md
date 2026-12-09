@@ -470,9 +470,9 @@ your other packs):
 
 ## Launcher updates
 
-At startup mclaunch asks the project's GitHub releases whether there is a
-newer version (tags `vX.Y.Z`; drafts and pre-releases are ignored). If there
-is, a window shows the release notes and asks: **Update now**, **Release
+At startup mclaunch asks GitHub for the project's **Latest release** (the
+one GitHub marks "Latest"). If that is not the version running (and not
+older than it), a window shows the release notes and asks: **Update now**, **Release
 page**, **Skip this version** or **Not now**. **Nothing is downloaded or
 replaced unless you click Update now.**
 
