@@ -92,7 +92,7 @@ impl Harness {
                 .nodes
                 .iter()
                 .filter_map(|(_, n)| {
-                    let label = n.label()?.to_string();
+                    let label = n.label().or(n.value())?.to_string();
                     let b = n.bounds()?;
                     let rect = egui::Rect::from_min_max(
                         egui::pos2(b.x0 as f32, b.y0 as f32),
@@ -290,7 +290,17 @@ fn version_family_and_logs_follow() {
     assert_eq!(h.app.version_family("1.20.1-forge-47.2.0"), ["1.20.1", "1.20.1-forge-47.2.0"]);
     assert_eq!(h.app.version_family("1.21"), ["1.21", "fabric-loader-0.16.5-1.21"]);
 
-    // Logs: a long log with Follow on renders without panicking and
+    // Logs: a short log (fewer lines than fit) is drawn with Follow on.
+    h.app.screen = Screen::Logs;
+    for i in 0..5 {
+        h.app.push_log(mclaunch_launch::LogLine::launcher(format!("start {i}")));
+    }
+    h.step(Vec::new());
+    h.step(Vec::new());
+    assert!(h.labels().iter().any(|l| l.contains("start 4")), "a short log is visible");
+    assert!(h.labels().iter().any(|l| l.contains("start 0")), "a short log starts at the top");
+
+    // A long log with Follow on renders without panicking and
     // scrolling up turns Follow off.
     for i in 0..2000 {
         h.app.push_log(mclaunch_launch::LogLine::launcher(format!("line {i}")));
@@ -300,6 +310,16 @@ fn version_family_and_logs_follow() {
     h.step(Vec::new());
     h.step(Vec::new());
     assert!(h.app.log_ui.follow);
+    let shown = |h: &Harness, text: &str| h.labels().iter().any(|l| l.contains(text));
+    assert!(shown(&h, "line 1999"), "the newest line is drawn (not a blank log): {:?}", h.labels().iter().filter(|l| l.contains("line")).count());
+    // New lines keep Follow on and stay in view.
+    for i in 2000..2050 {
+        h.app.push_log(mclaunch_launch::LogLine::launcher(format!("line {i}")));
+        h.step(Vec::new());
+    }
+    h.step(Vec::new());
+    assert!(h.app.log_ui.follow, "new lines don't switch Follow off");
+    assert!(shown(&h, "line 2049"), "Follow keeps the newest line in view");
     let center = egui::pos2(600.0, 400.0);
     h.step(vec![egui::Event::PointerMoved(center)]);
     h.step(vec![egui::Event::MouseWheel {
@@ -309,4 +329,11 @@ fn version_family_and_logs_follow() {
     }]);
     h.step(Vec::new());
     assert!(!h.app.log_ui.follow, "scrolling up stops following");
+    assert!(h.labels().iter().filter(|l| l.contains("line ")).count() > 0, "text still drawn after scrolling");
+    // Ticking Follow again jumps back to the end.
+    h.app.log_ui.follow = true;
+    h.step(Vec::new());
+    h.step(Vec::new());
+    assert!(h.app.log_ui.follow);
+    assert!(shown(&h, "line 2049"));
 }

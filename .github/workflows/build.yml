@@ -126,14 +126,33 @@ jobs:
             echo "Every build failed: nothing to release."
             exit 1
           fi
-          {
-            echo "list<<EOF"
-            for f in dist/*; do echo "- \`$(basename "$f")\`"; done
-            echo "EOF"
-          } >> "$GITHUB_OUTPUT"
+          for f in dist/*; do echo "- \`$(basename "$f")\`"; done > files-list.md
 
       - name: Checksums
         run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - uses: actions/checkout@v4
+        with:
+          path: src
+          sparse-checkout: .github/release-notes
+
+      # The release text: this version's notes (if any), then the files.
+      - name: Release notes
+        run: |
+          notes="src/.github/release-notes/v${{ needs.version.outputs.version }}.md"
+          {
+            if [ -f "$notes" ]; then cat "$notes"; echo; fi
+            echo "## Downloads"
+            cat files-list.md
+            echo
+            echo "- **Windows:** the \`windows-x64\` zip"
+            echo "- **macOS (Intel):** the \`macos-intel\` tar.gz"
+            echo "- **Linux:** the \`linux-x64\` tar.gz"
+            echo
+            echo "Put the program in an empty folder and run it. On macOS, right-click → **Open** the first time (the app is not signed)."
+            echo "\`SHA256SUMS.txt\` has a checksum for every file."
+          } > release-body.md
+          cat release-body.md
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
@@ -142,15 +161,6 @@ jobs:
           name: mclaunch v${{ needs.version.outputs.version }}
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
-          body: |
-            ## Downloads
-            ${{ steps.files.outputs.list }}
-
-            - **Windows:** the `windows-x64` zip
-            - **macOS (Intel):** the `macos-intel` tar.gz
-            - **Linux:** the `linux-x64` tar.gz
-
-            Put the program in an empty folder and run it. On macOS, right-click → **Open** the first time (the app is not signed).
-            `SHA256SUMS.txt` has a checksum for every file.
+          body_path: release-body.md
           files: dist/*
           fail_on_unmatched_files: false

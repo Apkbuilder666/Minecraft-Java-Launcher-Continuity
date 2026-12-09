@@ -36,19 +36,45 @@ pub fn releases_page() -> String {
 
 // ------------------------------------------------------------ versions
 
-/// `v1.2.3` / `1.2.3` → `(1, 2, 3)`. Pre-release tags (`v1.2.3-beta`) are
+/// `v1.2.3` / `1.2.3` → `(1, 2, 3, 0)`. A hotfix of a release
+/// (`v1.2.0-hotfix`, `v1.2.0-hotfix2`) sorts just after it:
+/// `(1, 2, 0, 1)`, `(1, 2, 0, 2)`. Other pre-release tags (`-beta`) are
 /// not versions to update to.
-pub fn parse_version(tag: &str) -> Option<(u64, u64, u64)> {
+pub fn parse_version(tag: &str) -> Option<(u64, u64, u64, u64)> {
     let t = tag.trim();
     let t = t.strip_prefix(['v', 'V']).unwrap_or(t);
-    let mut parts = t.split('.');
+    let (core, suffix) = match t.split_once('-') {
+        Some((c, s)) => (c, Some(s)),
+        None => (t, None),
+    };
+    let hotfix = match suffix {
+        None => 0,
+        Some(s) => {
+            let n = s.to_ascii_lowercase().strip_prefix("hotfix")?.to_string();
+            if n.is_empty() {
+                1
+            } else {
+                n.trim_start_matches(['-', '.']).parse().ok()?
+            }
+        }
+    };
+    let mut parts = core.split('.');
     let a = parts.next()?.parse().ok()?;
     let b = parts.next()?.parse().ok()?;
     let c = parts.next().map(|p| p.parse().ok()).unwrap_or(Some(0))?;
     if parts.next().is_some() {
         return None;
     }
-    Some((a, b, c))
+    Some((a, b, c, hotfix))
+}
+
+/// `1.2.0` or `1.2.0-hotfix` (as the tag and file names write it).
+fn version_text(v: (u64, u64, u64, u64)) -> String {
+    match v.3 {
+        0 => format!("{}.{}.{}", v.0, v.1, v.2),
+        1 => format!("{}.{}.{}-hotfix", v.0, v.1, v.2),
+        n => format!("{}.{}.{}-hotfix{n}", v.0, v.1, v.2),
+    }
 }
 
 /// Start of this build's release file name (as made by the release workflow).
@@ -129,7 +155,7 @@ pub fn newest(releases: &[GhRelease], current: &str, prefix: Option<&str>) -> Op
         .filter_map(|r| parse_version(&r.tag_name).map(|v| (r, v)))
         .filter(|(_, v)| *v > cur)
         .max_by_key(|(_, v)| *v)?;
-    let version = format!("{}.{}.{}", v.0, v.1, v.2);
+    let version = version_text(v);
     let asset = prefix.and_then(|p| {
         let want = asset_name(p, &version);
         // Exact name first, else any file for this platform.
@@ -572,9 +598,14 @@ mod tests {
 
     #[test]
     fn versions() {
-        assert_eq!(parse_version("v1.1.7"), Some((1, 1, 7)));
-        assert_eq!(parse_version("1.2"), Some((1, 2, 0)));
+        assert_eq!(parse_version("v1.1.7"), Some((1, 1, 7, 0)));
+        assert_eq!(parse_version("1.2"), Some((1, 2, 0, 0)));
         assert_eq!(parse_version("v1.2.3-beta"), None);
+        assert_eq!(parse_version("v1.2.0-hotfix"), Some((1, 2, 0, 1)));
+        assert_eq!(parse_version("1.2.0-hotfix2"), Some((1, 2, 0, 2)));
+        assert!(parse_version("v1.2.0-hotfix") > parse_version("v1.2.0"));
+        assert!(parse_version("v1.2.0-hotfix") < parse_version("v1.2.1"));
+        assert_eq!(version_text((1, 2, 0, 1)), "1.2.0-hotfix");
         assert_eq!(parse_version("latest"), None);
         assert!(parse_version("v1.1.10") > parse_version("v1.1.9"));
     }

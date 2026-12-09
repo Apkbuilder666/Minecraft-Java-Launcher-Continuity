@@ -12,6 +12,8 @@ pub struct LogUi {
     pub min_level: Level,
     pub follow: bool,
     pub jump_to_crash: bool,
+    /// Height of the log view last frame (to know where "the end" is).
+    view_h: f32,
 }
 
 impl Default for LogUi {
@@ -21,6 +23,7 @@ impl Default for LogUi {
             min_level: Level::Info,
             follow: true,
             jump_to_crash: false,
+            view_h: 0.0,
         }
     }
 }
@@ -80,7 +83,7 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
                 }
             });
         ui.checkbox(&mut app.log_ui.follow, "Follow")
-            .on_hover_text("Keep the newest line in view. Scrolling up turns it off; tick it again to jump to the end.");
+            .on_hover_text("Keep the newest line in view. Scrolling up turns it off; tick it again to jump back to the end (and the left edge).");
         ui.label(widgets::dim(format!("{} lines", app.game_log.len()), &pal));
     });
     ui.add_space(6.0);
@@ -134,16 +137,27 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
         .filter(|l| filter.is_empty() || l.text.to_lowercase().contains(&filter))
         .collect();
     let crash_row = lines.iter().position(|l| l.is_crash_marker());
+    let font = egui::FontId::monospace(12.5);
 
     egui::Frame::new()
         .fill(ui.visuals().extreme_bg_color)
         .corner_radius(egui::CornerRadius::same(8))
         .inner_margin(egui::Margin::same(8))
         .show(ui, |ui| {
-            let row_h = ui.text_style_height(&egui::TextStyle::Monospace);
-            // Scrolling up with the wheel/trackpad stops following.
+            // The rows must be measured with the font they are drawn in, or
+            // the scroll maths drift and "the end" is never reached.
+            let row_h = ui.fonts(|f| f.row_height(&font));
+            let row_with_spacing = row_h + ui.spacing().item_spacing.y;
+            let view_h = if app.log_ui.view_h > 0.0 { app.log_ui.view_h } else { ui.available_height() };
+            // Largest valid offset: the last line at the bottom of the view.
+            // Asking for more than this made egui draw no rows at all.
+            let end = (lines.len() as f32 * row_with_spacing - view_h).max(0.0);
+            // Scrolling up with the wheel/trackpad stops following. Only a
+            // real wheel event counts: the smooth-scroll animation that runs
+            // on for a few frames used to switch Follow off again right
+            // after it was ticked.
             let scrolled_up = ui.rect_contains_pointer(ui.max_rect())
-                && ui.input(|i| i.smooth_scroll_delta.y > 0.5 || i.raw_scroll_delta.y > 0.5);
+                && ui.input(|i| i.raw_scroll_delta.y > 0.5);
             if scrolled_up && app.log_ui.follow {
                 app.log_ui.follow = false;
             }
@@ -152,23 +166,20 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
                 .id_salt("logs_scroll_1")
                 .auto_shrink([false, false]);
             if follow {
-                // pinned to the newest line: the end of the content (a huge
-                // value would overflow egui's row maths)
-                let row_with_spacing = row_h + ui.spacing().item_spacing.y;
-                area = area.vertical_scroll_offset((lines.len() as f32 * row_with_spacing).max(0.0));
+                // Back to the left edge too: after a sideways trackpad
+                // scroll, short lines sat off-screen and the log looked empty.
+                area = area.vertical_scroll_offset(end).horizontal_scroll_offset(0.0);
             }
             if jump {
                 if let Some(row) = crash_row {
-                    area = area.vertical_scroll_offset(
-                        (row as f32 * (row_h + ui.spacing().item_spacing.y) - 40.0).max(0.0),
-                    );
+                    area = area.vertical_scroll_offset((row as f32 * row_with_spacing - 40.0).clamp(0.0, end));
                 }
             }
             let out = area.show_rows(ui, row_h, lines.len(), |ui, range| {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                 for line in &lines[range] {
                     let text = RichText::new(line.display())
-                        .font(egui::FontId::monospace(12.5))
+                        .font(font.clone())
                         .color(level_color(&pal, line));
                     if line.is_crash_marker() {
                         ui.label(text.background_color(pal.danger.gamma_multiply(0.25)));
@@ -177,9 +188,13 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
                     }
                 }
             });
-            // Dragging the scrollbar away from the end also stops following.
-            let at_end = out.state.offset.y + out.inner_rect.height() >= out.content_size.y - row_h * 1.5;
-            if follow && !at_end && !lines.is_empty() {
+            app.log_ui.view_h = out.inner_rect.height();
+            // Dragging the scrollbar away from the end also stops following
+            // (only a drag by the user: new lines never switch it off).
+            let at_end = out.state.offset.y + out.inner_rect.height() >= out.content_size.y - row_h * 2.0;
+            let dragging = ui.input(|i| i.pointer.primary_down())
+                && ui.rect_contains_pointer(out.inner_rect.expand(12.0));
+            if follow && dragging && !at_end && !lines.is_empty() {
                 app.log_ui.follow = false;
             }
             if lines.is_empty() {
