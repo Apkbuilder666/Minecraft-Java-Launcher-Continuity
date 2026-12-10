@@ -236,7 +236,10 @@ jars) and looks for what would stop the game or crash it at start:
 
 - the **same mod twice** (two jars with the same mod id),
 - a mod for **another loader** (a Forge mod on Fabric; Fabric mods on Quilt
-  are fine, Forge mods on NeoForge 1.20.1 are a warning),
+  are fine, Forge mods on NeoForge 1.20.1 are a warning). With **Sinytra
+  Connector** enabled, Fabric/Quilt mods on Forge or NeoForge are fine (and
+  Forgified Fabric API counts as Fabric API); with **Kilt** or **Patchwork**,
+  Forge mods on Fabric/Quilt are fine,
 - **missing required mods** (all Fabric API modules are reported as one
   "Fabric API is missing"), and required mods that are **disabled**,
 - mods that declare themselves **incompatible** with each other (Fabric/Quilt

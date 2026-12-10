@@ -321,6 +321,38 @@ fn runs(loader: LoaderKind, jar: LoaderKind, mc: &str) -> Option<bool> {
     }
 }
 
+/// Mods that let one loader run another loader's mods:
+/// `(mod id, name, loaders it runs on, loaders whose mods it brings in)`.
+/// With one enabled, those mods are not reported as made for the wrong loader.
+pub const BRIDGES: [(&str, &str, &[LoaderKind], &[LoaderKind]); 3] = [
+    (
+        "connector",
+        "Sinytra Connector",
+        &[LoaderKind::Forge, LoaderKind::NeoForge],
+        &[LoaderKind::Fabric, LoaderKind::Quilt],
+    ),
+    ("kilt", "Kilt", &[LoaderKind::Fabric, LoaderKind::Quilt], &[LoaderKind::Forge]),
+    ("patchwork", "Patchwork", &[LoaderKind::Fabric], &[LoaderKind::Forge]),
+];
+
+/// Loader kinds whose mods an enabled bridge mod lets `loader` run, and the
+/// bridges found.
+pub fn bridged_loaders(mods: &[InstalledMod], loader: LoaderKind) -> (Vec<LoaderKind>, Vec<&'static str>) {
+    let mut kinds = Vec::new();
+    let mut names = Vec::new();
+    for (id, name, hosts, guests) in BRIDGES {
+        let present = mods
+            .iter()
+            .filter(|m| m.enabled)
+            .any(|m| m.main_ids.iter().chain(&m.provides).any(|p| p == id));
+        if present && hosts.contains(&loader) {
+            kinds.extend_from_slice(guests);
+            names.push(name);
+        }
+    }
+    (kinds, names)
+}
+
 /// Loaders the checker understands. Others (vanilla, ModLoader, OptiFine)
 /// give no issues.
 pub fn supported(loader: LoaderKind) -> bool {
@@ -339,6 +371,11 @@ pub fn check(mods: &[InstalledMod], loader: LoaderKind, mc: &str) -> Vec<Issue> 
     }
     let mc_known = parse_num(mc).is_some();
     let name = |m: &InstalledMod| m.name.clone();
+    // Sinytra Connector and similar: their guest loader's mods run too.
+    let (bridged, bridge_names) = bridged_loaders(mods, loader);
+    let runs = |loader: LoaderKind, jar: LoaderKind, mc: &str| -> Option<bool> {
+        runs(loader, jar, mc).or_else(|| bridged.contains(&jar).then_some(true))
+    };
 
     // 1. Loader.
     let mut usable: Vec<&InstalledMod> = Vec::new();
@@ -453,7 +490,11 @@ pub fn check(mods: &[InstalledMod], loader: LoaderKind, mc: &str) -> Vec<Issue> 
     }
 
     // 3. Missing / disabled dependencies, grouped by what is missing.
-    let provided_set: BTreeSet<String> = provided.keys().map(|s| s.to_string()).collect();
+    let mut provided_set: BTreeSet<String> = provided.keys().map(|s| s.to_string()).collect();
+    // Forgified Fabric API (for Connector) is Fabric API under another id.
+    if provided_set.contains("fabric_api") {
+        provided_set.insert("fabric-api".into());
+    }
     let mut missing: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for m in &usable {
         let deps: Vec<(LoaderKind, String)> = m
@@ -490,7 +531,9 @@ pub fn check(mods: &[InstalledMod], loader: LoaderKind, mc: &str) -> Vec<Issue> 
                 fixes: vec![(format!("Enable {}", d.name), Fix::Enable(d.file.clone()))],
             }),
             None => {
-                let slug = modrinth_slug(&id);
+                // With Connector, Fabric API comes as Forgified Fabric API.
+                let ffapi = id == "fabric-api" && bridge_names.contains(&"Sinytra Connector");
+                let slug = if ffapi { "forgified-fabric-api".to_string() } else { modrinth_slug(&id) };
                 out.push(Issue {
                     severity: Severity::Problem,
                     kind: IssueKind::MissingDependency,
@@ -499,10 +542,13 @@ pub fn check(mods: &[InstalledMod], loader: LoaderKind, mc: &str) -> Vec<Issue> 
                         "{who} need{} the mod \"{id}\", which is not installed.",
                         if needed_by.len() == 1 { "s" } else { "" }
                     ),
-                    fixes: vec![
-                        (format!("Install {} (Modrinth)", nice_id(&id)), Fix::Install(slug)),
-                        ("Search…".into(), Fix::Search(nice_id(&id))),
-                    ],
+                    fixes: {
+                        let label = if ffapi { "Forgified Fabric API".to_string() } else { nice_id(&id) };
+                        vec![
+                            (format!("Install {label} (Modrinth)"), Fix::Install(slug)),
+                            ("Search…".into(), Fix::Search(label)),
+                        ]
+                    },
                 });
             }
         }
@@ -708,6 +754,33 @@ mod tests {
         a.breaks = vec![(Fabric, "b".into(), VersionReq::Semver("<1.0.0".into()))];
         let b = m("b.jar", Fabric, "b"); // version 1.0.0: allowed
         assert!(check(&[a, b], Fabric, "1.20.1").is_empty());
+    }
+
+    #[test]
+    fn connectors_let_other_loaders_mods_run() {
+        use LoaderKind::*;
+        let mut sodium = m("sodium.jar", Fabric, "sodium");
+        sodium.depends = vec![(Fabric, "fabric-api".into())];
+        let jei = m("jei.jar", Forge, "jei");
+        // Without Sinytra Connector a Fabric mod on NeoForge is a problem…
+        let i = check(&[sodium.clone()], NeoForge, "1.21.1");
+        assert!(i.iter().any(|x| x.kind == IssueKind::WrongLoader));
+        // …with it, it is not, and Fabric API is fetched as Forgified Fabric API.
+        let connector = m("connector.jar", NeoForge, "connector");
+        let i = check(&[sodium.clone(), connector.clone()], NeoForge, "1.21.1");
+        assert!(!i.iter().any(|x| x.kind == IssueKind::WrongLoader), "{i:#?}");
+        let missing = i.iter().find(|x| x.kind == IssueKind::MissingDependency).unwrap();
+        assert_eq!(missing.fixes[0].1, Fix::Install("forgified-fabric-api".into()));
+        let ffapi = m("ffapi.jar", NeoForge, "fabric_api");
+        assert!(check(&[sodium.clone(), connector.clone(), ffapi], NeoForge, "1.21.1").is_empty());
+        // A disabled connector doesn't count, and it only works on its own loaders.
+        let off = m("connector.jar.disabled", NeoForge, "connector");
+        assert!(check(&[sodium.clone(), off], NeoForge, "1.21.1").iter().any(|x| x.kind == IssueKind::WrongLoader));
+        assert!(check(&[jei.clone(), connector], Fabric, "1.21.1").iter().any(|x| x.kind == IssueKind::WrongLoader));
+        // Kilt runs Forge mods on Fabric and Quilt.
+        let kilt = m("kilt.jar", Fabric, "kilt");
+        assert!(check(&[jei.clone(), kilt.clone()], Fabric, "1.20.1").is_empty());
+        assert!(check(&[jei, kilt], Quilt, "1.20.1").is_empty());
     }
 
     #[test]
