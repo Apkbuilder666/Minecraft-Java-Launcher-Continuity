@@ -26,10 +26,12 @@ use crate::widgets;
 /// GitHub repository the releases come from.
 pub const REPO: &str = "Apkbuilder666/Minecraft-Java-Launcher-Continuity";
 
-/// The Latest release URL (`MCLAUNCH_UPDATE_URL` overrides it, for testing).
-fn latest_url() -> String {
+/// The releases API (`MCLAUNCH_UPDATE_URL` overrides it, for testing):
+/// `<base>/latest` is the Latest release, `<base>?per_page=…` the list.
+fn releases_api() -> String {
     std::env::var("MCLAUNCH_UPDATE_URL")
-        .unwrap_or_else(|_| format!("https://api.github.com/repos/{REPO}/releases/latest"))
+        .map(|u| u.trim_end_matches('/').to_string())
+        .unwrap_or_else(|_| format!("https://api.github.com/repos/{REPO}/releases"))
 }
 
 pub fn releases_page() -> String {
@@ -188,27 +190,67 @@ pub fn offer(latest: &GhRelease, current: &str, prefix: Option<&str>) -> Option<
     })
 }
 
-/// Ask GitHub for its Latest release; `Some` when it is an update.
-pub async fn check(http: &Http) -> anyhow::Result<Option<Release>> {
-    if http.is_offline() {
-        anyhow::bail!("offline mode is on");
+/// The newest of the Latest release and the published releases: updates
+/// always go straight to the newest version, never one release at a time
+/// (even when GitHub's Latest marker or its cache is a step behind).
+/// Releases whose tags aren't version numbers only count when they are the
+/// Latest one.
+pub fn pick<'a>(latest: Option<&'a GhRelease>, list: &'a [GhRelease]) -> Option<&'a GhRelease> {
+    let published = |r: &&GhRelease| !r.draft && !r.prerelease;
+    let newest_listed = list
+        .iter()
+        .filter(published)
+        .filter_map(|r| parse_version(&r.tag_name).map(|v| (v, r)))
+        .max_by_key(|(v, _)| *v);
+    match (latest.filter(published), newest_listed) {
+        (Some(l), Some((v, r))) => match parse_version(&l.tag_name) {
+            Some(lv) if lv >= v => Some(l),
+            Some(_) => Some(r),
+            // An odd tag marked Latest is what the maintainer chose.
+            None => Some(l),
+        },
+        (Some(l), None) => Some(l),
+        (None, Some((_, r))) => Some(r),
+        (None, None) => None,
     }
+}
+
+async fn get_json<T: serde::de::DeserializeOwned>(http: &Http, url: &str) -> anyhow::Result<Option<T>> {
     let resp = http
         .client()
-        .get(latest_url())
+        .get(url)
         .header("Accept", "application/vnd.github+json")
+        // A fresh answer, not one cached a moment before a release.
+        .header("Cache-Control", "no-cache")
         .send()
         .await?;
     let status = resp.status();
-    // No release published yet.
     if status.as_u16() == 404 {
         return Ok(None);
     }
     if !status.is_success() {
         anyhow::bail!("GitHub answered HTTP {}", status.as_u16());
     }
-    let latest: GhRelease = resp.json().await?;
-    Ok(offer(&latest, LAUNCHER_VERSION, platform_prefix()))
+    Ok(Some(resp.json().await?))
+}
+
+/// Ask GitHub for the newest release; `Some` when it is an update.
+pub async fn check(http: &Http) -> anyhow::Result<Option<Release>> {
+    if http.is_offline() {
+        anyhow::bail!("offline mode is on");
+    }
+    let api = releases_api();
+    let (latest_url, list_url) = (format!("{api}/latest"), format!("{api}?per_page=30"));
+    let (latest, list) = tokio::join!(
+        get_json::<GhRelease>(http, &latest_url),
+        get_json::<Vec<GhRelease>>(http, &list_url),
+    );
+    // One answer is enough; both failing is an error.
+    let (latest, list) = match (latest, list) {
+        (Err(e), Err(_)) => return Err(e),
+        (l, r) => (l.ok().flatten(), r.ok().flatten().unwrap_or_default()),
+    };
+    Ok(pick(latest.as_ref(), &list).and_then(|r| offer(r, LAUNCHER_VERSION, platform_prefix())))
 }
 
 // ------------------------------------------------------------ download
@@ -442,10 +484,23 @@ impl McApp {
 
     /// Download the new version and put it in place (only on request).
     fn install_launcher_update(&mut self) {
-        let Some(r) = self.update_ui.available.clone() else { return };
-        let Some(asset) = r.asset.clone() else { return };
+        let Some(found) = self.update_ui.available.clone() else { return };
+        if found.asset.is_none() {
+            return;
+        }
         self.update_ui.error = None;
-        let job = self.backend.job(format!("Updating mclaunch to v{}", r.version), move |j| async move {
+        let job = self.backend.job("Updating mclaunch", move |j| async move {
+            // Ask again now: if a newer release came out since the check
+            // (the launcher may have been open a while), install that one,
+            // so updating never goes one release at a time.
+            (j.progress)(Progress::stage("Looking for the newest version"));
+            let r = match check(&j.services.http).await {
+                Ok(Some(newer)) if newer.asset.is_some() => newer,
+                _ => found,
+            };
+            let asset = r.asset.clone().expect("checked above");
+            let shown = r.clone();
+            j.backend.apply(move |app| app.update_ui.available = Some(shown));
             let res = async {
                 let exe_bytes = download(&j.services.http, &asset, &j.progress).await?;
                 (j.progress)(Progress::stage("Replacing the program"));
@@ -619,6 +674,30 @@ mod tests {
     }
 
     #[test]
+    fn picks_the_newest_release() {
+        let l121 = rel("v1.2.1", &[]);
+        let list = vec![rel("v1.2.3", &[]), rel("v1.2.2", &[]), l121.clone(), rel("v1.2.0-hotfix", &[])];
+        // GitHub's Latest marker a step behind: still the newest.
+        assert_eq!(pick(Some(&l121), &list).unwrap().tag_name, "v1.2.3");
+        // Latest is the newest: it is used.
+        let l124 = rel("v1.2.4", &[]);
+        assert_eq!(pick(Some(&l124), &list).unwrap().tag_name, "v1.2.4");
+        // Only one of the two answers arrived.
+        assert_eq!(pick(None, &list).unwrap().tag_name, "v1.2.3");
+        assert_eq!(pick(Some(&l121), &[]).unwrap().tag_name, "v1.2.1");
+        // Drafts and pre-releases never count; an odd Latest tag wins.
+        let mut draft = rel("v9.0.0", &[]);
+        draft.draft = true;
+        assert_eq!(pick(None, &[draft, rel("v1.0.0", &[])]).unwrap().tag_name, "v1.0.0");
+        let odd = rel("spring-update", &[]);
+        assert_eq!(pick(Some(&odd), &list).unwrap().tag_name, "spring-update");
+        assert!(pick(None, &[]).is_none());
+        // From 1.2.0 straight to 1.2.3, not 1.2.1.
+        let r = offer(pick(Some(&l121), &list).unwrap(), "1.2.0", None).unwrap();
+        assert_eq!(r.version, "1.2.3");
+    }
+
+    #[test]
     fn offers_the_latest_release_when_it_differs() {
         let p = "mclaunch-windows-x64";
         let latest = rel("v1.2.1", &["mclaunch-linux-x64-v1.2.1.tar.gz", "mclaunch-windows-x64-v1.2.1.zip"]);
@@ -743,7 +822,13 @@ mod tests {
                 let mut buf = vec![0u8; 4096];
                 let n = s.read(&mut buf).await.unwrap();
                 let req = String::from_utf8_lossy(&buf[..n]).to_string();
-                let body: Vec<u8> = if req.starts_with("GET /file") { archive2.clone() } else { json.clone().into_bytes() };
+                let body: Vec<u8> = if req.starts_with("GET /file") {
+                    archive2.clone()
+                } else if req.starts_with("GET /releases/latest") {
+                    json.clone().into_bytes()
+                } else {
+                    format!("[{json}]").into_bytes()
+                };
                 let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
                 s.write_all(head.as_bytes()).await.unwrap();
                 s.write_all(&body).await.unwrap();

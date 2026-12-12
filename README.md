@@ -473,9 +473,11 @@ your other packs):
 
 ## Launcher updates
 
-At startup mclaunch asks GitHub for the project's **Latest release** (the
-one GitHub marks "Latest"). If that is not the version running (and not
-older than it), a window shows the release notes and asks: **Update now**, **Release
+At startup mclaunch asks GitHub for the project's **Latest release** and
+its list of published releases, and takes the newest of them, so updates
+always go straight to the newest version (never one release at a time).
+**Update now** checks once more before downloading. If that release is not
+the version running (and not older than it), a window shows the release notes and asks: **Update now**, **Release
 page**, **Skip this version** or **Not now**. **Nothing is downloaded or
 replaced unless you click Update now.**
 
@@ -614,7 +616,7 @@ MCLAUNCH_IT_ROOT=/path/to/root MCLAUNCH_IT_MODLOADER="/path/ModLoader 1.5.2.zip"
 | `MCLAUNCH_AUTOPLAY` | Launch the selected instance at startup (testing) |
 | `MCLAUNCH_SKIN_MODE` | `cape`: open the Skins tab in Cape mode (screenshots) |
 | `MCLAUNCH_CAPE_TEMPLATES` | Open the cape templates at startup (screenshots) |
-| `MCLAUNCH_UPDATE_URL` | Ask this URL instead of GitHub for releases (testing) |
+| `MCLAUNCH_UPDATE_URL` | Use this releases API instead of GitHub (`<url>/latest` and `<url>?per_page=30`; testing) |
 | `MCLAUNCH_ELYTRA` | Start the cape editor on the elytra preview (screenshots) |
 | `MCLAUNCH_DETAILS` | `<modrinth id>[:gallery\|changelog\|deps]`: open a project page in Browse (screenshots) |
 | `MCLAUNCH_SERVER_TAB` | `players`, `appearance` or `properties`: open that server tab (screenshots) |
