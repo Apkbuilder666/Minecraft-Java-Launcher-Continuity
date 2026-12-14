@@ -324,12 +324,21 @@ fn runs(loader: LoaderKind, jar: LoaderKind, mc: &str) -> Option<bool> {
 /// Mods that let one loader run another loader's mods:
 /// `(mod id, name, loaders it runs on, loaders whose mods it brings in)`.
 /// With one enabled, those mods are not reported as made for the wrong loader.
-pub const BRIDGES: [(&str, &str, &[LoaderKind], &[LoaderKind]); 3] = [
+/// Only Fabric mods are brought to Forge/NeoForge: Quilt-only mods (and
+/// other mismatches) are still reported.
+pub const BRIDGES: [(&str, &str, &[LoaderKind], &[LoaderKind]); 4] = [
     (
         "connector",
         "Sinytra Connector",
         &[LoaderKind::Forge, LoaderKind::NeoForge],
-        &[LoaderKind::Fabric, LoaderKind::Quilt],
+        &[LoaderKind::Fabric],
+    ),
+    // Forgified Fabric API: its presence means Fabric mods are meant to run.
+    (
+        "fabric_api",
+        "Forgified Fabric API",
+        &[LoaderKind::Forge, LoaderKind::NeoForge],
+        &[LoaderKind::Fabric],
     ),
     ("kilt", "Kilt", &[LoaderKind::Fabric, LoaderKind::Quilt], &[LoaderKind::Forge]),
     ("patchwork", "Patchwork", &[LoaderKind::Fabric], &[LoaderKind::Forge]),
@@ -777,6 +786,16 @@ mod tests {
         let off = m("connector.jar.disabled", NeoForge, "connector");
         assert!(check(&[sodium.clone(), off], NeoForge, "1.21.1").iter().any(|x| x.kind == IssueKind::WrongLoader));
         assert!(check(&[jei.clone(), connector], Fabric, "1.21.1").iter().any(|x| x.kind == IssueKind::WrongLoader));
+        // Forgified Fabric API alone: Fabric mods are fine, Quilt-only ones aren't.
+        let ffapi = m("ffapi.jar", NeoForge, "fabric_api");
+        let quilt_only = m("q.jar", Quilt, "qmod");
+        let i = check(&[sodium.clone(), ffapi.clone()], NeoForge, "1.21.1");
+        assert!(i.is_empty(), "{i:#?}");
+        let i = check(&[sodium.clone(), ffapi, quilt_only.clone()], NeoForge, "1.21.1");
+        assert_eq!(i.iter().filter(|x| x.kind == IssueKind::WrongLoader).count(), 1);
+        assert!(i[0].title.contains("qmod"));
+        // Fabric with a Quilt-only mod is still a problem.
+        assert!(check(&[quilt_only], Fabric, "1.21.1").iter().any(|x| x.kind == IssueKind::WrongLoader));
         // Kilt runs Forge mods on Fabric and Quilt.
         let kilt = m("kilt.jar", Fabric, "kilt");
         assert!(check(&[jei.clone(), kilt.clone()], Fabric, "1.20.1").is_empty());

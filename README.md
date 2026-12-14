@@ -238,8 +238,10 @@ jars) and looks for what would stop the game or crash it at start:
 - a mod for **another loader** (a Forge mod on Fabric; Fabric mods on Quilt
   are fine, Forge mods on NeoForge 1.20.1 are a warning). With **Sinytra
   Connector** enabled, Fabric/Quilt mods on Forge or NeoForge are fine (and
-  Forgified Fabric API counts as Fabric API); with **Kilt** or **Patchwork**,
-  Forge mods on Fabric/Quilt are fine,
+  Forgified Fabric API counts as Fabric API); with **Forgified Fabric API**
+  installed, Fabric mods on Forge/NeoForge are fine too (Quilt-only mods
+  are still reported); with **Kilt** or **Patchwork**, Forge mods on
+  Fabric/Quilt are fine,
 - **missing required mods** (all Fabric API modules are reported as one
   "Fabric API is missing"), and required mods that are **disabled**,
 - mods that declare themselves **incompatible** with each other (Fabric/Quilt
@@ -247,7 +249,9 @@ jars) and looks for what would stop the game or crash it at start:
 - mods made for **another Minecraft version** (Fabric/Quilt version
   predicates and Forge version ranges).
 
-The result is shown above the mod list (**🔍 Check mods** rescans) and,
+The result is shown above the mod list and stays up to date by itself:
+jars added, removed or renamed outside the launcher are picked up within
+about a second and checked again (**🔍 Check mods** rescans on demand). And,
 before a modded instance starts, problems pause the launch with a window
 listing them. Every problem has buttons: **Disable**, **Enable**,
 **Install … (Modrinth)** for a missing dependency, or **Search…** in Browse.

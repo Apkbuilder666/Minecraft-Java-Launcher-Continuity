@@ -58,6 +58,9 @@ pub struct ModsUi {
     pub issues: Vec<mclaunch_loaders::modcheck::Issue>,
     /// The issue list is expanded.
     pub issues_open: bool,
+    /// Fingerprint of `mods/` (names, sizes, times) and when it was read:
+    /// a change outside the launcher rescans and rechecks by itself.
+    watch: Option<(u64, std::time::Instant)>,
 }
 
 /// Minecraft version → compatible loader → mod version.
@@ -170,6 +173,7 @@ impl Default for ModsUi {
             picker: None,
             issues: Vec::new(),
             issues_open: false,
+            watch: None,
         }
     }
 }
@@ -211,6 +215,24 @@ impl McApp {
                 }
             });
         });
+    }
+
+    /// Watch the shown instance's `mods/` folder (about once a second):
+    /// jars added, removed, renamed or replaced from outside the launcher
+    /// update the list and the conflict check without a manual reload.
+    fn watch_mods_folder(&mut self, ctx: &egui::Context) {
+        let Some(ModsTarget::Instance(n)) = self.mods_ui.target.clone() else { return };
+        ctx.request_repaint_after(std::time::Duration::from_millis(1000));
+        let now = std::time::Instant::now();
+        if self.mods_ui.watch.is_some_and(|(_, t)| now.duration_since(t).as_millis() < 900) {
+            return;
+        }
+        let sig = mods_fingerprint(&self.services().paths.instance_dir(&n).join("mods"));
+        let changed = self.mods_ui.watch.is_some_and(|(old, _)| old != sig);
+        self.mods_ui.watch = Some((sig, now));
+        if changed && !self.mods_ui.loading {
+            self.refresh_mods();
+        }
     }
 
     /// Rename one jar and update the list in place (no rescan).
@@ -497,6 +519,26 @@ enum Action {
     Recheck,
 }
 
+/// Names, sizes and modified times of the jars in a folder, as one number.
+fn mods_fingerprint(dir: &std::path::Path) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut entries: Vec<(String, u64, u128)> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .filter_map(|e| {
+                    let meta = e.metadata().ok()?;
+                    let t = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+                    Some((e.file_name().to_string_lossy().into_owned(), meta.len(), t))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    entries.sort();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    entries.hash(&mut h);
+    h.finish()
+}
+
 fn target_label(app: &McApp, t: &ModsTarget) -> String {
     match t {
         ModsTarget::Instance(n) => match app.instances.iter().find(|i| &i.name == n) {
@@ -570,6 +612,9 @@ fn body(app: &mut McApp, ui: &mut Ui, browse_mode: bool) {
     }
     if app.mods_ui.loaded_for != app.mods_ui.target && !app.mods_ui.loading && app.mods_ui.target.is_some() {
         app.refresh_mods();
+    }
+    if app.mods_ui.loaded_for.is_some() {
+        app.watch_mods_folder(ui.ctx());
     }
 
     let target = app

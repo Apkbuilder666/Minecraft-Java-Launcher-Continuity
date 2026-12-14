@@ -68,8 +68,13 @@ impl McApp {
         let Some(inst) = self.instances.iter().find(|i| &i.name == n) else {
             return;
         };
-        self.mods_ui.issues =
-            mclaunch_loaders::modcheck::check(&self.mods_ui.installed, inst.loader, &inst.mc_version);
+        let issues = mclaunch_loaders::modcheck::check(&self.mods_ui.installed, inst.loader, &inst.mc_version);
+        // New problems open the list by themselves.
+        let problems = |v: &[Issue]| v.iter().filter(|i| i.severity == Severity::Problem).count();
+        if problems(&issues) > problems(&self.mods_ui.issues) {
+            self.mods_ui.issues_open = true;
+        }
+        self.mods_ui.issues = issues;
     }
 
     /// Run one fix the user clicked for `instance`'s mods.

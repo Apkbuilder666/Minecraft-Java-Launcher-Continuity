@@ -337,3 +337,29 @@ fn version_family_and_logs_follow() {
     assert!(h.app.log_ui.follow);
     assert!(shown(&h, "line 2049"));
 }
+
+#[test]
+fn mods_screen_updates_by_itself() {
+    use mclaunch_loaders::modcheck::IssueKind;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = Harness::new(dir.path(), &["Alpha"]);
+    h.click("🔌  Mods", 0);
+    h.run_until(|app| app.mods_ui.loaded_for.is_some() && !app.mods_ui.loading);
+    assert!(h.app.mods_ui.installed.is_empty());
+    let mods = dir.path().join("instances/Alpha/mods");
+    std::fs::create_dir_all(&mods).unwrap();
+
+    // A jar copied in from outside the launcher shows up, and so does the
+    // problem it brings (a Forge mod on Fabric), with no reload clicked.
+    let mut z = zip::ZipWriter::new(std::fs::File::create(mods.join("forge-only.jar")).unwrap());
+    z.start_file("META-INF/mods.toml", zip::write::SimpleFileOptions::default()).unwrap();
+    std::io::Write::write_all(&mut z, b"[[mods]]\nmodId=\"forgeonly\"\ndisplayName=\"Forge Only\"\nversion=\"1\"\n").unwrap();
+    z.finish().unwrap();
+    h.run_until(|app| app.mods_ui.installed.len() == 1);
+    h.run_until(|app| app.mods_ui.issues.iter().any(|i| i.kind == IssueKind::WrongLoader));
+    assert!(h.app.mods_ui.issues_open, "new problems open the list");
+
+    // Deleted outside the launcher: the list and the problem go away.
+    std::fs::remove_file(mods.join("forge-only.jar")).unwrap();
+    h.run_until(|app| app.mods_ui.installed.is_empty() && app.mods_ui.issues.is_empty());
+}
