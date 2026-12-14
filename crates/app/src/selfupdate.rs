@@ -350,9 +350,43 @@ fn backup_path(exe: &Path) -> PathBuf {
     exe.with_file_name(name)
 }
 
+/// Where the program was when the launcher started.
+static PROGRAM: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Remember where the program is. Call once at startup, before any update:
+/// after the running program is renamed to `mclaunch.old`, Windows and
+/// Linux report *that* name as the program's location, and restarting it
+/// started the old version again.
+pub fn remember_program_path() {
+    if let Ok(exe) = std::env::current_exe() {
+        let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
+        let _ = PROGRAM.set(original_path(&exe));
+    }
+}
+
+/// `mclaunch.old` → `mclaunch`, `mclaunch.old.exe` → `mclaunch.exe` (the
+/// inverse of [`backup_path`]); other paths are returned as they are.
+fn original_path(p: &Path) -> PathBuf {
+    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if let Some(stem) = name.strip_suffix(".old") {
+        return p.with_file_name(stem);
+    }
+    if let Some((stem, ext)) = name.rsplit_once('.') {
+        if let Some(stem) = stem.strip_suffix(".old") {
+            return p.with_file_name(format!("{stem}.{ext}"));
+        }
+    }
+    p.to_path_buf()
+}
+
+/// The program's path: the one remembered at startup (never the `.old`
+/// name the system reports after an update renamed it).
 fn current_exe() -> anyhow::Result<PathBuf> {
+    if let Some(p) = PROGRAM.get() {
+        return Ok(p.clone());
+    }
     let exe = std::env::current_exe()?;
-    Ok(std::fs::canonicalize(&exe).unwrap_or(exe))
+    Ok(original_path(&std::fs::canonicalize(&exe).unwrap_or(exe)))
 }
 
 /// Put `new_exe` in place of the program at `exe`. The old program is kept
@@ -407,6 +441,9 @@ pub fn cleanup_old_exe() {
 /// Start the (new) program and close this one.
 fn restart(ctx: &egui::Context) -> anyhow::Result<()> {
     let exe = current_exe()?;
+    if !exe.is_file() {
+        anyhow::bail!("the new program is missing at {}", exe.display());
+    }
     std::process::Command::new(&exe)
         .current_dir(std::env::current_dir().unwrap_or_else(|_| exe.parent().map(Path::to_path_buf).unwrap_or_default()))
         .spawn()?;
@@ -763,6 +800,38 @@ mod tests {
         assert!(verify(&tgz, &asset(1, Some(good))).is_err());
         assert!(verify(&tgz, &asset(0, Some("00".into()))).is_err());
         assert!(verify(&tgz, &asset(0, None)).is_ok());
+    }
+
+    #[test]
+    fn restart_path_is_never_the_old_program() {
+        assert_eq!(original_path(Path::new("/a/mclaunch.old")), Path::new("/a/mclaunch"));
+        assert_eq!(original_path(Path::new("C:/a/mclaunch.old.exe")), Path::new("C:/a/mclaunch.exe"));
+        assert_eq!(original_path(Path::new("/a/mclaunch")), Path::new("/a/mclaunch"));
+        assert_eq!(original_path(Path::new("/a/mclaunch.exe")), Path::new("/a/mclaunch.exe"));
+        for p in ["/a/mclaunch", "C:/a/mclaunch.exe"] {
+            assert_eq!(original_path(&backup_path(Path::new(p))), Path::new(p));
+        }
+    }
+
+    /// The real case: the running program is renamed by the update, then
+    /// the launcher restarts. Linux reports the renamed path; the remembered
+    /// path must still point at the new program.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn running_program_renamed_then_restarted() {
+        let d = tempfile::tempdir().unwrap();
+        let prog = d.path().join("mclaunch");
+        std::fs::copy("/bin/sleep", &prog).unwrap();
+        let mut child = std::process::Command::new(&prog).arg("5").spawn().unwrap();
+        let exe_link = format!("/proc/{}/exe", child.id());
+        replace_exe(&prog, b"new program").unwrap();
+        let reported = std::fs::read_link(&exe_link).unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(reported.to_string_lossy().ends_with("mclaunch.old"), "{reported:?}");
+        let restart = original_path(&reported);
+        assert_eq!(restart, prog);
+        assert_eq!(std::fs::read(&restart).unwrap(), b"new program");
     }
 
     #[test]

@@ -36,6 +36,9 @@ use eframe::egui;
 use mclaunch_core::{Config, LauncherPaths};
 
 fn main() -> anyhow::Result<()> {
+    // Before anything else: an update renames the running program, and the
+    // system then reports the renamed (old) one as "this program".
+    selfupdate::remember_program_path();
     let paths = LauncherPaths::detect().context("cannot locate launcher folder")?;
     paths
         .ensure_layout()
