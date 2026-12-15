@@ -247,7 +247,11 @@ jars) and looks for what would stop the game or crash it at start:
 - mods that declare themselves **incompatible** with each other (Fabric/Quilt
   `breaks`, NeoForge `incompatible`), for the versions they name,
 - mods made for **another Minecraft version** (Fabric/Quilt version
-  predicates and Forge version ranges).
+  predicates and Forge version ranges). Some jars declare a range that
+  leaves out the version they are built for, so a mod also counts as
+  fitting when the launcher installed it from Modrinth/CurseForge for this
+  instance, or when its file name carries the version (`jei-1.21.1-…`,
+  `…+mc1.21.1`).
 
 The result is shown above the mod list and stays up to date by itself:
 jars added, removed or renamed outside the launcher are picked up within
@@ -592,6 +596,7 @@ MCLAUNCH_IT_ROOT=/path/to/root cargo test -p mclaunch-server --test server_it --
 cargo test -p mclaunch-loaders --test shaders_it -- --ignored
 MCLAUNCH_IT_ROOT=/path/to/root cargo test -p mclaunch-loaders --test modpack_it -- --ignored --test-threads=1
 cargo test -p mclaunch-loaders --test mods_it -- --ignored --test-threads=1
+MCLAUNCH_IT_MC=1.21.1 cargo test -p mclaunch-loaders --test mods_it -- --ignored checker_accepts_popular_mods   # no false mod-checker reports
 cargo test -p mclaunch-download -- --ignored
 cargo test -p mclaunch -- --ignored temurin   # downloads real Temurin builds
 cargo test -p mclaunch-loaders -- --ignored live_search_each_kind   # Browse: search + install each kind

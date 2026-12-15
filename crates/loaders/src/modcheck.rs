@@ -362,6 +362,50 @@ pub fn bridged_loaders(mods: &[InstalledMod], loader: LoaderKind) -> (Vec<Loader
     (kinds, names)
 }
 
+/// Does the file name carry this Minecraft version as a whole word
+/// (`jei-1.21.1-neoforge-…`, `iris-…+mc1.21.1.jar`), not part of a longer
+/// one (`1.21.10`)?
+pub fn file_names_version(file: &str, mc: &str) -> bool {
+    let f = file.to_ascii_lowercase();
+    let mut start = 0;
+    while let Some(i) = f[start..].find(mc) {
+        let at = start + i;
+        let before = f[..at].chars().last();
+        let after = f[at + mc.len()..].chars().next();
+        let edge_before = before.is_none_or(|c| !(c.is_ascii_digit() || c == '.'));
+        // "1.21.1.jar" ends the name; "1.21.10" or "1.21.1.2" does not fit.
+        let rest = &f[at + mc.len()..];
+        let edge_after = after.is_none_or(|c| !c.is_ascii_digit())
+            && !(rest.starts_with('.') && rest[1..].starts_with(|c: char| c.is_ascii_digit()));
+        if edge_before && edge_after {
+            return true;
+        }
+        start = at + mc.len();
+    }
+    false
+}
+
+/// Does the file name say which loader it is for (`…-neoforge-…`)?
+pub fn file_names_loader(file: &str, loader: LoaderKind) -> bool {
+    let f = file.to_ascii_lowercase();
+    match loader {
+        LoaderKind::NeoForge => f.contains("neoforge"),
+        // "forge" but not only as part of "neoforge"
+        LoaderKind::Forge => f.replace("neoforge", "").contains("forge"),
+        LoaderKind::Fabric => f.contains("fabric"),
+        LoaderKind::Quilt => f.contains("quilt"),
+        _ => false,
+    }
+}
+
+/// Installed by the launcher from Modrinth or CurseForge for this
+/// instance: those only offer versions listed for its Minecraft version
+/// and loader, which is a better answer than a jar's own (sometimes
+/// wrong) version range.
+fn vouched(m: &InstalledMod) -> bool {
+    m.record.as_ref().is_some_and(|r| r.source != crate::mods::Source::Local && !r.version_id.is_empty())
+}
+
 /// Loaders the checker understands. Others (vanilla, ModLoader, OptiFine)
 /// give no issues.
 pub fn supported(loader: LoaderKind) -> bool {
@@ -414,6 +458,8 @@ pub fn check(mods: &[InstalledMod], loader: LoaderKind, mc: &str) -> Vec<Issue> 
             .join(" / ");
         match best {
             Some(true) => usable.push(m),
+            // Listed for this loader by the download site: no "might work".
+            Some(false) if vouched(m) => usable.push(m),
             Some(false) => {
                 out.push(Issue {
                     severity: Severity::Warning,
@@ -426,6 +472,9 @@ pub fn check(mods: &[InstalledMod], loader: LoaderKind, mc: &str) -> Vec<Issue> 
                 });
                 usable.push(m);
             }
+            // The download site or the file name says it is for this loader
+            // (e.g. a NeoForge build whose metadata looks like Forge's).
+            None if vouched(m) || file_names_loader(&m.file, loader) => usable.push(m),
             None => out.push(Issue {
                 severity: Severity::Problem,
                 kind: IssueKind::WrongLoader,
@@ -614,6 +663,13 @@ pub fn check(mods: &[InstalledMod], loader: LoaderKind, mc: &str) -> Vec<Issue> 
             if results.is_empty() || results.iter().any(|ok| *ok) {
                 continue;
             }
+            // Many jars declare a range that leaves out the version they are
+            // built for (JEI, Iris and More Culling for 1.21.1 say
+            // "[1.21, 1.21.1)"). The download site's listing or the file name
+            // wins over that.
+            if vouched(m) || file_names_version(&m.file, mc) {
+                continue;
+            }
             let want = m
                 .mc_req
                 .iter()
@@ -800,6 +856,51 @@ mod tests {
         let kilt = m("kilt.jar", Fabric, "kilt");
         assert!(check(&[jei.clone(), kilt.clone()], Fabric, "1.20.1").is_empty());
         assert!(check(&[jei, kilt], Quilt, "1.20.1").is_empty());
+    }
+
+    #[test]
+    fn site_listing_and_file_name_beat_a_wrong_range() {
+        use LoaderKind::*;
+        // The real JEI for 1.21.1 declares "[1.21, 1.21.1)".
+        let mut jei = m("jei-1.21.1-neoforge-19.76.1.484.jar", NeoForge, "jei");
+        jei.mc_req = vec![VersionReq::Maven("[1.21, 1.21.1)".into())];
+        assert!(check(std::slice::from_ref(&jei), NeoForge, "1.21.1").is_empty());
+        let mut iris = m("iris-neoforge-1.8.14-beta.1+mc1.21.1.jar", NeoForge, "iris");
+        iris.mc_req = jei.mc_req.clone();
+        assert!(check(&[iris], NeoForge, "1.21.1").is_empty());
+        // No hint in the name: installed by the launcher from Modrinth counts.
+        let mut plain = m("plain.jar", NeoForge, "plain");
+        plain.mc_req = jei.mc_req.clone();
+        assert_eq!(check(std::slice::from_ref(&plain), NeoForge, "1.21.1").len(), 1);
+        plain.record = Some(crate::mods::ModRecord {
+            file: "plain.jar".into(),
+            source: crate::mods::Source::Modrinth,
+            project_id: "p".into(),
+            version_id: "v".into(),
+            ..Default::default()
+        });
+        assert!(check(&[plain], NeoForge, "1.21.1").is_empty());
+        // A real mismatch is still reported: a 1.20.1 jar on 1.21.1.
+        let mut old = m("oldmod-1.20.1-neoforge.jar", NeoForge, "old");
+        old.mc_req = vec![VersionReq::Maven("[1.20.1]".into())];
+        assert_eq!(check(&[old], NeoForge, "1.21.1")[0].kind, IssueKind::WrongMinecraft);
+        // MezzConfig's NeoForge build has Forge-looking metadata.
+        let mezz = m("mezz_config-1.21.1-neoforge-0.7.4-standalone.jar", Forge, "mezz_config");
+        assert!(check(std::slice::from_ref(&mezz), NeoForge, "1.21.1").is_empty());
+        assert!(!check(&[m("sodium-fabric-0.6.jar", Fabric, "sodium")], NeoForge, "1.21.1").is_empty());
+    }
+
+    #[test]
+    fn version_and_loader_in_file_names() {
+        assert!(file_names_version("jei-1.21.1-neoforge-19.jar", "1.21.1"));
+        assert!(file_names_version("iris-neoforge-1.8.14+mc1.21.1.jar", "1.21.1"));
+        assert!(file_names_version("x-1.21.1.jar", "1.21.1"));
+        assert!(!file_names_version("x-1.21.10-fabric.jar", "1.21.1"));
+        assert!(!file_names_version("x-11.21.1.jar", "1.21.1"));
+        assert!(!file_names_version("x-1.21.1.2.jar", "1.21.1"));
+        assert!(file_names_loader("a-neoforge.jar", LoaderKind::NeoForge));
+        assert!(!file_names_loader("a-neoforge.jar", LoaderKind::Forge));
+        assert!(file_names_loader("a-forge-1.jar", LoaderKind::Forge));
     }
 
     #[test]

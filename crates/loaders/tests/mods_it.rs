@@ -180,3 +180,45 @@ async fn pick_and_install_an_older_version() {
     eprintln!("{rep:?}");
     assert!(rep.installed.iter().any(|n| n.contains("Balm")), "{rep:?}");
 }
+
+/// The popular mods for a Minecraft version must not be reported as made
+/// for another Minecraft version (or another loader) by the mod checker.
+#[tokio::test]
+#[ignore]
+async fn checker_accepts_popular_mods() {
+    let mc = std::env::var("MCLAUNCH_IT_MC").unwrap_or_else(|_| "1.21.1".into());
+    let mut bad = Vec::new();
+    for loader in [LoaderKind::Fabric, LoaderKind::NeoForge, LoaderKind::Forge] {
+        let r = root();
+        let t = target(&r, "Check", loader, &mc);
+        let hits = mods::search(&r.l, None, Source::Modrinth, "", Some((loader, &mc))).await.unwrap();
+        for h in hits.iter().take(40) {
+            if let Err(e) = mods::install(&r.l, None, &h.project, &t, &noop_progress()).await {
+                println!("skip {}: {e}", h.project.title);
+            }
+        }
+        let installed = mods::list_installed(&t.dir);
+        // Also as if the jars came from somewhere else (no install record):
+        // the jar's own metadata and file name must be enough.
+        let mut anonymous = installed.clone();
+        for m in &mut anonymous {
+            m.record = None;
+        }
+        println!("{loader:?} {mc}: {} jars", installed.len());
+        for (strict, list) in [(true, installed), (false, anonymous)] {
+        for i in mclaunch_loaders::modcheck::check(&list, loader, &mc) {
+            use mclaunch_loaders::modcheck::IssueKind::*;
+            // Jars from elsewhere may get a "might work" warning (Forge mods
+            // on NeoForge 1.20.1), never a problem.
+            let counts = strict || i.severity == mclaunch_loaders::modcheck::Severity::Problem;
+            if counts && matches!(i.kind, WrongMinecraft | WrongLoader) {
+                let m = list.iter().find(|m| i.title.starts_with(&m.name));
+                let reqs = m.map(|m| format!("{:?}", m.mc_req)).unwrap_or_default();
+                println!("  {loader:?}: {} | {reqs} | file {}", i.title, m.map(|m| m.file.clone()).unwrap_or_default());
+                bad.push(i.title.clone());
+            }
+        }
+        }
+    }
+    assert!(bad.is_empty(), "{} false reports", bad.len());
+}
