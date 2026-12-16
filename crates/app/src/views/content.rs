@@ -813,6 +813,17 @@ fn installed_panel(app: &mut McApp, ui: &mut Ui, target: &Target) {
                 }
             });
         });
+        if app.content_ui.kind == ContentKind::ResourcePack && !app.content_ui.mods {
+            if let Some(inst) = app.content_ui.instance.clone() {
+                if ui
+                    .button("↕ Turn on & order…")
+                    .on_hover_text("Choose which packs are on and their order (saved to options.txt)")
+                    .clicked()
+                {
+                    app.open_game_options(&inst, crate::views::gameoptions::Tab::Packs);
+                }
+            }
+        }
         if app.content_ui.installed.is_empty() {
             ui.label(widgets::dim("Nothing here yet.", &pal));
             return;

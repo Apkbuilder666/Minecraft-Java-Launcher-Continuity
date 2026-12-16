@@ -13,9 +13,27 @@ use crate::views::settings::open_path;
 use crate::widgets;
 use crate::worlds::{self, human_size, Backup, World};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorldsTab {
+    Worlds,
+    Screenshots,
+}
+
+impl Default for WorldsTab {
+    fn default() -> Self {
+        // developer aid (screenshots): open the Screenshots tab at startup
+        match std::env::var("MCLAUNCH_WORLDS_TAB").as_deref() {
+            Ok("screenshots") => WorldsTab::Screenshots,
+            _ => WorldsTab::Worlds,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct WorldsUi {
     pub instance: Option<String>,
+    pub tab: WorldsTab,
+    pub shots: crate::views::screenshots::ShotsUi,
     worlds: Vec<World>,
     loaded_for: Option<String>,
     loading: bool,
@@ -178,9 +196,13 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
         app.refresh_backups();
     }
 
+    let shots_tab = app.worlds_ui.tab == WorldsTab::Screenshots;
     ui.horizontal(|ui| {
         widgets::pixel_heading(ui, "Worlds", 16.0);
-        ui.add_space(16.0);
+        ui.add_space(12.0);
+        ui.selectable_value(&mut app.worlds_ui.tab, WorldsTab::Worlds, "🌍 Worlds");
+        ui.selectable_value(&mut app.worlds_ui.tab, WorldsTab::Screenshots, "📸 Screenshots");
+        ui.add_space(12.0);
         egui::ComboBox::from_id_salt("worlds_instance")
             .selected_text(&inst)
             .width(260.0)
@@ -191,6 +213,9 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
                     }
                 }
             });
+        if shots_tab {
+            return;
+        }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui.button("📂 Open saves").clicked() {
                 actions.push(Action::OpenSaves);
@@ -211,6 +236,12 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
         });
     });
     ui.add_space(10.0);
+
+    if shots_tab {
+        crate::views::screenshots::show(app, ui, &inst);
+        finish(app, ui, actions);
+        return;
+    }
 
     let st = &app.worlds_ui;
     if st.worlds.is_empty() {

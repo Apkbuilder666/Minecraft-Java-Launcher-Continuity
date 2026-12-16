@@ -552,6 +552,9 @@ pub fn tools_panel(app: &mut McApp, ui: &mut Ui) {
     colour_card(ui, &pal, st);
     ui.add_space(8.0);
 
+    pose_card(ui, &pal, st);
+    ui.add_space(8.0);
+
     widgets::card(ui, &pal, |ui| {
         ui.label(RichText::new("View").strong());
         ui.horizontal(|ui| {

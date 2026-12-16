@@ -483,6 +483,15 @@ pub const CAPE_INNER: FaceRect = FaceRect { u: 12, v: 1, w: 10, h: 16 };
 pub struct Model {
     pub quads: Vec<Quad>,
     mirror: HashMap<(BodyPart, Layer, [i32; 3]), usize>,
+    /// What the quads are (how poses move them).
+    pub kind: ModelKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelKind {
+    Player,
+    Cape,
+    Elytra,
 }
 
 fn key(c: V3) -> [i32; 3] {
@@ -502,16 +511,16 @@ impl Model {
                 box_quads(&b, ouv, Layer::Overlay, b.inflate, &mut quads);
             }
         }
-        Self::from_quads(quads)
+        Self::from_quads(quads, ModelKind::Player)
     }
 
-    fn from_quads(quads: Vec<Quad>) -> Self {
+    fn from_quads(quads: Vec<Quad>, kind: ModelKind) -> Self {
         let mirror = quads
             .iter()
             .enumerate()
             .map(|(i, q)| ((q.part, q.layer, key(q.center)), i))
             .collect();
-        Self { quads, mirror }
+        Self { quads, mirror, kind }
     }
 
     /// Elytra (two 10×20×2 wings at texture 22,0) on the player's back,
@@ -564,7 +573,7 @@ impl Model {
             quads.push(r);
             quads.push(l);
         }
-        Self::from_quads(quads)
+        Self::from_quads(quads, ModelKind::Elytra)
     }
 
     /// A cape (10×16×1 at texture 0,0) hanging from the shoulders of the
@@ -583,7 +592,7 @@ impl Model {
         };
         let mut quads = Vec::new();
         box_quads(&b, b.uv, Layer::Base, 0.0, &mut quads);
-        Self::from_quads(quads)
+        Self::from_quads(quads, ModelKind::Cape)
     }
 
     /// The quad on the other side of the model (x mirrored), if any.
@@ -655,6 +664,111 @@ pub struct RenderOptions {
     /// Texel to outline (u, v, layer).
     pub highlight: Vec<(usize, usize, Layer)>,
     pub background: Option<Color32>,
+    /// Animation and its clock (seconds).
+    pub pose: Pose,
+    pub time: f32,
+}
+
+/// Preview animations for the player model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Pose {
+    #[default]
+    Still,
+    Walk,
+    Run,
+    Wave,
+    Sit,
+}
+
+impl Pose {
+    pub const ALL: [Pose; 5] = [Pose::Still, Pose::Walk, Pose::Run, Pose::Wave, Pose::Sit];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Pose::Still => "Still",
+            Pose::Walk => "Walk",
+            Pose::Run => "Run",
+            Pose::Wave => "Wave",
+            Pose::Sit => "Sit",
+        }
+    }
+
+    /// Does it move (needs repainting)?
+    pub fn animated(self) -> bool {
+        !matches!(self, Pose::Still | Pose::Sit)
+    }
+}
+
+/// A turn of a body part around a joint: (pivot, x, y, z angles).
+type Turn = (V3, f32, f32, f32);
+
+fn turn(p: V3, (pivot, rx, ry, rz): Turn) -> V3 {
+    let v = [p[0] - pivot[0], p[1] - pivot[1], p[2] - pivot[2]];
+    add(turn_dir(v, rx, ry, rz), pivot)
+}
+
+/// Rotate a direction: around x, then y, then z.
+fn turn_dir(v: V3, rx: f32, ry: f32, rz: f32) -> V3 {
+    let (sx, cx) = rx.sin_cos();
+    let v = [v[0], v[1] * cx - v[2] * sx, v[1] * sx + v[2] * cx];
+    let (sy, cy) = ry.sin_cos();
+    let v = [v[0] * cy + v[2] * sy, v[1], -v[0] * sy + v[2] * cy];
+    let (sz, cz) = rz.sin_cos();
+    [v[0] * cz - v[1] * sz, v[0] * sz + v[1] * cz, v[2]]
+}
+
+/// The turns that put `part` of a `kind` model in `pose` at time `t`, in
+/// the order they apply (the part's own joint first, then the body's lean).
+pub fn pose_turns(kind: ModelKind, part: BodyPart, pose: Pose, t: f32) -> Vec<Turn> {
+    const HIP_R: V3 = [-2.0, 12.0, 0.0];
+    const HIP_L: V3 = [2.0, 12.0, 0.0];
+    const SHOULDER_R: V3 = [-5.0, 22.0, 0.0];
+    const SHOULDER_L: V3 = [5.0, 22.0, 0.0];
+    const NECK: V3 = [0.0, 24.0, 0.0];
+    const WAIST: V3 = [0.0, 12.0, 0.0];
+    const CAPE_TOP_BACK: V3 = [0.0, 24.0, -2.1];
+    let (speed, swing, lean) = match pose {
+        Pose::Walk => (6.0, 0.6, 0.0),
+        Pose::Run => (11.0, 1.05, 0.28),
+        _ => (0.0, 0.0, 0.0),
+    };
+    let s = (t * speed).sin();
+    let mut out: Vec<Turn> = Vec::new();
+    match kind {
+        ModelKind::Cape => {
+            // swings out behind the player as they move
+            let lift = match pose {
+                Pose::Walk => 0.3 + 0.08 * (t * speed * 2.0).sin(),
+                Pose::Run => 0.75 + 0.12 * (t * speed * 2.0).sin(),
+                Pose::Wave => 0.06 + 0.03 * (t * 2.0).sin(),
+                _ => 0.0,
+            };
+            if lift != 0.0 {
+                out.push((CAPE_TOP_BACK, lift, 0.0, 0.0));
+            }
+        }
+        ModelKind::Elytra => {}
+        ModelKind::Player => match (pose, part) {
+            (Pose::Walk | Pose::Run, BodyPart::RightLeg) => out.push((HIP_R, -swing * s, 0.0, 0.0)),
+            (Pose::Walk | Pose::Run, BodyPart::LeftLeg) => out.push((HIP_L, swing * s, 0.0, 0.0)),
+            (Pose::Walk | Pose::Run, BodyPart::RightArm) => out.push((SHOULDER_R, swing * s, 0.0, 0.05)),
+            (Pose::Walk | Pose::Run, BodyPart::LeftArm) => out.push((SHOULDER_L, -swing * s, 0.0, -0.05)),
+            (Pose::Run, BodyPart::Head) => out.push((NECK, -lean * 0.6, 0.0, 0.0)),
+            (Pose::Wave, BodyPart::RightArm) => out.push((SHOULDER_R, 0.0, 0.0, -2.6 + 0.35 * (t * 7.0).sin())),
+            (Pose::Wave, BodyPart::Head) => out.push((NECK, 0.0, 0.0, -0.12)),
+            (Pose::Sit, BodyPart::RightLeg) => out.push((HIP_R, -1.4, 0.18, 0.0)),
+            (Pose::Sit, BodyPart::LeftLeg) => out.push((HIP_L, -1.4, -0.18, 0.0)),
+            (Pose::Sit, BodyPart::RightArm) => out.push((SHOULDER_R, -0.6, 0.0, 0.0)),
+            (Pose::Sit, BodyPart::LeftArm) => out.push((SHOULDER_L, -0.6, 0.0, 0.0)),
+            _ => {}
+        },
+    }
+    // Running leans the upper body (and whatever hangs from it) forward.
+    let upper = !matches!(part, BodyPart::RightLeg | BodyPart::LeftLeg) || kind != ModelKind::Player;
+    if lean != 0.0 && upper {
+        out.push((WAIST, lean, 0.0, 0.0));
+    }
+    out
 }
 
 impl Default for RenderOptions {
@@ -668,6 +782,8 @@ impl Default for RenderOptions {
             grid: false,
             highlight: Vec::new(),
             background: None,
+            pose: Pose::Still,
+            time: 0.0,
         }
     }
 }
@@ -777,8 +893,19 @@ pub fn render_scene(
             continue;
         }
         let off = offset(q.part, opts.spread);
-        let c = view(add(q.center, off));
-        let n = rot(q.normal);
+        let turns = pose_turns(model.kind, q.part, opts.pose, opts.time);
+        let posed = |mut p: V3| {
+            for t in &turns {
+                p = turn(p, *t);
+            }
+            p
+        };
+        let mut normal = q.normal;
+        for (_, rx, ry, rz) in &turns {
+            normal = turn_dir(normal, *rx, *ry, *rz);
+        }
+        let c = view(add(posed(q.center), off));
+        let n = rot(normal);
         // back-face culling: the camera sits at (0, 0, distance)
         let to_cam = [-c[0], -c[1], cam.distance - c[2]];
         if n[0] * to_cam[0] + n[1] * to_cam[1] + n[2] * to_cam[2] <= 0.0 {
@@ -810,7 +937,7 @@ pub fn render_scene(
                 px[3],
             )
         };
-        let pts = q.corners.map(|p| project(view(add(p, off))));
+        let pts = q.corners.map(|p| project(view(add(posed(p), off))));
         items.push(Item {
             depth: cam.distance - c[2],
             model: mi,

@@ -131,6 +131,16 @@ with, its size and when it was last played (read from `level.dat`).
   backups per world are kept (5 by default); backups you make yourself are
   never deleted.
 
+### Screenshots
+
+The **📸 Screenshots** switch at the top of the Worlds tab shows the
+instance's `screenshots/` folder as a gallery of thumbnails, newest first,
+with the date each was taken. Click one for the full-size viewer: **◀ ▶**
+(or the arrow keys) step through them, **📋 Copy** puts the picture on the
+clipboard, **🖼 Open** opens it in your picture viewer and **🗑 Delete**
+moves it to the recycle bin after asking. New screenshots appear by
+themselves while you play.
+
 ## Instances: share, import and stats
 
 - **☰ → Export / share…** on an instance card offers two formats:
@@ -147,6 +157,29 @@ with, its size and when it was last played (read from `level.dat`).
 - **Stats:** the Play screen shows time played, last played, launches,
   crashes and the longest session of the selected instance; the instance
   cards show launches and crashes too.
+
+## Game options and resource packs
+
+**⚙ Game options** (Play screen, or ☰ on an instance card) edits the
+instance's `options.txt` without starting the game:
+
+- **Video:** field of view, render and simulation distance, GUI scale, max
+  framerate, brightness, fullscreen, VSync, entity shadows and view
+  bobbing. Only the settings that version of Minecraft has are shown, and
+  the FOV is stored the way that version expects (degrees from 1.19, a
+  -1…1 value before).
+- **Controls:** every key binding. Click one and press a key (Esc cancels),
+  pick a mouse button from 🖱, or ✖ to unbind. Keys bound twice are
+  highlighted. Both the old (LWJGL 2 key codes) and new (`key.keyboard.*`)
+  formats are written correctly.
+- **Resource packs:** the packs in `resourcepacks/` in two lists, *On* and
+  *Off*. Drag (or ⬆ ⬇) to change the order; the top pack wins. **Turn on** /
+  **Turn off** moves a pack between the lists. The launcher's own skin pack
+  is kept. The Resource packs panel in Browse has a **Turn on & order…**
+  button for the same window.
+
+The game needs to have run once (so `options.txt` exists). Every other line
+of the file is kept as it is, and editing is off while the instance runs.
 
 ## Mod loaders
 
@@ -262,6 +295,32 @@ listing them. Every problem has buttons: **Disable**, **Enable**,
 Nothing is changed unless you click one, and **Launch anyway** starts the
 game as it is. The pre-launch check can be turned off in **Settings →
 Defaults**. Vanilla, OptiFine and ModLoader instances are not checked.
+
+### ModLoader dependency finder (experimental)
+
+Old mods for **Risugami's ModLoader** don't say what else they need. On the
+Mods tab of a ModLoader instance, **🔍 Scan mods** reads every `.jar` and
+`.zip` in `mods/` and reports, per mod:
+
+- **what it is**, looked up by checksum on Modrinth (and on CurseForge
+  with an API key),
+- **the classic libraries it needs**, found in its class files (classes it
+  uses but doesn't contain), its sound folders and its readme:
+  **ModLoaderMP**, **PlayerAPI**, **GuiAPI**, **AudioMod**, **ShockAhPI**
+  and **old Forge**, plus **Not Enough Items** and **TooManyItems** as
+  optional,
+- whether each one **comes with the mod**, is **in another file** in
+  `mods/`, or is **missing**, with links to get it (Modrinth for
+  ModLoaderMP, [MCArchive](https://mcarchive.net) for all of them),
+- warnings for **jar mods** (they replace Minecraft's own classes and can't
+  be loaded from `mods/`) and for downloads whose classes sit in a folder
+  inside the zip.
+
+Mods for several loaders at once (with `fabric.mod.json` too, for example)
+only get optional suggestions. Tested against real ModLoader mods from
+Modrinth: The Aether, Equivalent Exchange, ComputerCraft, Block Helper,
+Spawn Eggs, Mouse Tweaks, Agenta and others. ModLoader mods that come as
+`.zip` files are listed, switched on and off, imported and dropped like jars.
 
 ## Modpacks
 
@@ -422,6 +481,13 @@ The **Skins** tab is a 3D editor: you paint directly on the player model.
   **Export…** saves a copy anywhere. Deleting (right-click a skin) moves it to
   the recycle bin.
 
+### Poses
+
+The **Pose** card next to the 3D view shows your skin (or cape) **standing,
+walking, running, waving or sitting**, animated, with **⏸ Pause** to stop on
+a frame. You can keep painting while it moves. Walking and running swing the
+cape out behind you.
+
 ### Capes
 
 The **🚩 Cape** switch at the top of the Skins tab turns the editor into a 3D
@@ -505,7 +571,7 @@ releases page instead. Offline mode never checks.
   selected instance. Manual `host:port` join is there too.
 - The **Servers** tab creates local servers (Vanilla, Paper, Purpur, Folia,
   Spigot via BuildTools, Fabric, Forge, NeoForge). It has Start/Stop, a RAM
-  setting and four tabs. You accept the EULA yourself with a checkbox.
+  setting and five tabs. You accept the EULA yourself with a checkbox.
   - **Console:** the live log, a command line and quick buttons (who's on,
     day, clear weather, save world).
   - **Players:** who is online (from the log and the `list` command) with
@@ -518,6 +584,14 @@ releases page instead. Offline mode never checks.
     64×64) or from one of your skins' faces. The MOTD editor inserts colour
     and style codes at the cursor and counts the characters per line.
   - **server.properties:** a form for the common settings.
+  - **📈 Performance:** TPS, memory and players over the last 30 minutes,
+    as small graphs with the current value on top (hover a graph for exact
+    numbers). Memory is read from the server's process; TPS comes from the
+    server's own command (`tps` on Paper, Purpur, Folia and Spigot, `forge
+    tps` / `neoforge tps`, `tick query` on Vanilla and Fabric 1.20.3+), run
+    quietly every 15 seconds without showing in the console.
+- Servers that are running when you close mclaunch are stopped cleanly
+  (the world is saved) before it exits.
 - Local servers default to `online-mode=false` so offline profiles can join.
   **That means anyone can join with any name: only use it for LAN or private
   play** (and a whitelist if the port is reachable from the internet).
@@ -602,6 +676,8 @@ cargo test -p mclaunch -- --ignored temurin   # downloads real Temurin builds
 cargo test -p mclaunch-loaders -- --ignored live_search_each_kind   # Browse: search + install each kind
 cargo test -p mclaunch-loaders --lib -- --ignored live_modrinth_details   # Browse: project details
 MCLAUNCH_IT_ROOT=/path/to/root cargo test -p mclaunch -- --ignored apply_with_real_jars   # skin pack vs real jars
+cargo test -p mclaunch-loaders --test mldeps_it -- --ignored   # ModLoader dependency finder on real mods (The Aether, …)
+cargo test -p mclaunch -- --ignored --nocapture live_server_performance   # real Paper server: TPS, memory, players
 MCLAUNCH_IT_ROOT=/path/to/root MCLAUNCH_IT_MODLOADER="/path/ModLoader 1.5.2.zip" cargo test -p mclaunch-loaders -- --ignored live_install_real_modloader
 ```
 
@@ -628,8 +704,13 @@ MCLAUNCH_IT_ROOT=/path/to/root MCLAUNCH_IT_MODLOADER="/path/ModLoader 1.5.2.zip"
 | `MCLAUNCH_UPDATE_URL` | Use this releases API instead of GitHub (`<url>/latest` and `<url>?per_page=30`; testing) |
 | `MCLAUNCH_ELYTRA` | Start the cape editor on the elytra preview (screenshots) |
 | `MCLAUNCH_DETAILS` | `<modrinth id>[:gallery\|changelog\|deps]`: open a project page in Browse (screenshots) |
-| `MCLAUNCH_SERVER_TAB` | `players`, `appearance` or `properties`: open that server tab (screenshots) |
+| `MCLAUNCH_SERVER_TAB` | `players`, `appearance`, `properties` or `performance`: open that server tab (screenshots) |
 | `MCLAUNCH_SETTINGS_TAB` | `storage` or `backup`: open that Settings tab (screenshots) |
+| `MCLAUNCH_WORLDS_TAB` | `screenshots`: open the screenshot gallery on the Worlds tab (screenshots) |
+| `MCLAUNCH_GAME_OPTIONS` | `video`, `controls` or `packs`: open Game options for the selected instance (screenshots) |
+| `MCLAUNCH_POSE` | `walk`, `run`, `wave` or `sit`: start the skin editor in that pose (screenshots) |
+| `MCLAUNCH_START_SERVER` | Name of a server to install (if needed) and start at startup (testing) |
+| `MCLAUNCH_MLDEPS_SCAN` | `1`: run the ModLoader dependency finder when the Mods tab opens (screenshots) |
 
 ## Architecture
 
@@ -662,6 +743,10 @@ Long tasks run on tokio. The UI receives progress and results over a
   show in game as your elytra's design; a real cape needs an online account.
 - The mod checker only knows what jars declare. A crash caused by code that
   two mods both change is not something it can predict.
+- ModLoader **jar mods** (and libraries that are jar mods) have to be
+  merged into the game jar, which mclaunch doesn't do yet. The dependency
+  finder is experimental: it can miss a library or suggest one a mod
+  doesn't really need.
 - The UI is English only for now.
 - The header font is *Press Start 2P* (SIL Open Font License 1.1, see
   `crates/app/assets/fonts/OFL.txt`).

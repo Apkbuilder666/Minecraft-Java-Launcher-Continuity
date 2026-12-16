@@ -155,7 +155,9 @@ impl InstalledMod {
 
 fn is_mod_file(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    lower.ends_with(".jar") || lower.ends_with(".jar.disabled")
+    let base = lower.strip_suffix(".disabled").unwrap_or(&lower);
+    // Old ModLoader mods often come as .zip files.
+    base.ends_with(".jar") || base.ends_with(".zip")
 }
 
 /// Per-instance cache of what was read from each jar, so listing mods only
@@ -334,12 +336,13 @@ pub fn import_local(
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let res = (|| -> std::result::Result<String, String> {
-            if !name.to_ascii_lowercase().ends_with(".jar") {
-                return Err("not a .jar file".into());
+            let lower = name.to_ascii_lowercase();
+            if !lower.ends_with(".jar") && !lower.ends_with(".zip") {
+                return Err("not a .jar or .zip file".into());
             }
             let bytes = std::fs::read(f).map_err(|e| e.to_string())?;
             let meta = scan_jar(&bytes, &name);
-            if meta.loaders.is_empty() {
+            if meta.loaders.is_empty() && !crate::mldeps::is_modloader_mod(&bytes) {
                 return Err("not a Minecraft mod (no mod metadata in the jar)".into());
             }
             match safe.copy_new(f, &instance_dir.join("mods").join(&name)) {

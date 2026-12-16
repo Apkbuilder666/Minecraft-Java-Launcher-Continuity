@@ -326,3 +326,81 @@ pub fn texture_from_bytes(ctx: &egui::Context, name: &str, bytes: &[u8], max: u3
     let opts = if max <= 128 { egui::TextureOptions::NEAREST } else { egui::TextureOptions::LINEAR };
     Some(ctx.load_texture(name, color, opts))
 }
+
+/// A small line chart of the last `span_secs` seconds: `points` are
+/// `(seconds ago, value)`. `y_max` fixes the top of the scale (else the
+/// largest value); `limit` draws a dashed line (e.g. the memory setting).
+#[allow(clippy::too_many_arguments)]
+pub fn line_chart(
+    ui: &mut Ui,
+    pal: &Palette,
+    points: &[(f32, f64)],
+    span_secs: f32,
+    y_max: Option<f64>,
+    limit: Option<f64>,
+    color: egui::Color32,
+    height: f32,
+    unit: &str,
+) {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::hover());
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 6.0, pal.panel_hi);
+    let top = y_max
+        .unwrap_or_else(|| points.iter().map(|(_, v)| *v).fold(0.0, f64::max).max(limit.unwrap_or(0.0)) * 1.15)
+        .max(1.0);
+    let plot = rect.shrink2(egui::vec2(6.0, 8.0));
+    let to_pos = |ago: f32, v: f64| {
+        egui::pos2(
+            plot.right() - plot.width() * (ago / span_secs).clamp(0.0, 1.0),
+            plot.bottom() - plot.height() * (v / top).clamp(0.0, 1.0) as f32,
+        )
+    };
+    // grid: quarters
+    for i in 1..4 {
+        let y = plot.bottom() - plot.height() * i as f32 / 4.0;
+        p.hline(plot.x_range(), y, egui::Stroke::new(1.0_f32, pal.border.gamma_multiply(0.6)));
+    }
+    if let Some(l) = limit {
+        let y = to_pos(0.0, l).y;
+        let mut x = plot.left();
+        while x < plot.right() {
+            p.hline(egui::Rangef::new(x, (x + 5.0).min(plot.right())), y, egui::Stroke::new(1.0_f32, pal.warn));
+            x += 9.0;
+        }
+    }
+    let pts: Vec<egui::Pos2> = points.iter().map(|(a, v)| to_pos(*a, *v)).collect();
+    if pts.len() >= 2 {
+        // filled area under the line
+        let mut fill = pts.clone();
+        fill.push(egui::pos2(pts[pts.len() - 1].x, plot.bottom()));
+        fill.push(egui::pos2(pts[0].x, plot.bottom()));
+        let mut mesh = egui::Mesh::default();
+        let base = plot.bottom();
+        for w in pts.windows(2) {
+            let i = mesh.vertices.len() as u32;
+            let c = color.gamma_multiply(0.18);
+            mesh.colored_vertex(w[0], c);
+            mesh.colored_vertex(w[1], c);
+            mesh.colored_vertex(egui::pos2(w[1].x, base), c);
+            mesh.colored_vertex(egui::pos2(w[0].x, base), c);
+            mesh.add_triangle(i, i + 1, i + 2);
+            mesh.add_triangle(i, i + 2, i + 3);
+        }
+        p.add(egui::Shape::mesh(mesh));
+        p.add(egui::Shape::line(pts.clone(), egui::Stroke::new(2.0_f32, color)));
+    } else if let Some(pt) = pts.first() {
+        p.circle_filled(*pt, 3.0, color);
+    } else {
+        p.text(rect.center(), egui::Align2::CENTER_CENTER, "waiting for data…", egui::FontId::proportional(12.0), pal.dim);
+    }
+    p.text(plot.left_top(), egui::Align2::LEFT_TOP, format!("{top:.0}{unit}"), egui::FontId::proportional(10.5), pal.dim);
+    if let Some(hover) = resp.hover_pos() {
+        // the nearest point under the pointer
+        if let Some((i, _)) = pts.iter().enumerate().min_by(|a, b| (a.1.x - hover.x).abs().total_cmp(&(b.1.x - hover.x).abs())) {
+            let (ago, v) = points[i];
+            p.circle_filled(pts[i], 4.0, color);
+            let when = if ago < 60.0 { format!("{ago:.0} s ago") } else { format!("{:.0} min ago", ago / 60.0) };
+            resp.on_hover_text(format!("{v:.1}{unit} · {when}"));
+        }
+    }
+}

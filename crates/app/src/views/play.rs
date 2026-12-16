@@ -18,6 +18,7 @@ enum Action {
     Repair(String),
     Folder(String),
     Edit(String),
+    GameOptions(String),
     Select(String),
     New,
     SaveServer,
@@ -170,6 +171,13 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
                     }
                     if ui.button("✏ Edit").clicked() {
                         actions.push(Action::Edit(inst.name.clone()));
+                    }
+                    if ui
+                        .button("⚙ Game options")
+                        .on_hover_text("Field of view, render distance, GUI scale, key bindings and resource pack order")
+                        .clicked()
+                    {
+                        actions.push(Action::GameOptions(inst.name.clone()));
                     }
                     if busy {
                         ui.spinner();
@@ -416,6 +424,7 @@ fn apply(app: &mut McApp, actions: Vec<Action>) {
                     app.instance_dialog = Some(InstanceDialog::edit(cfg));
                 }
             }
+            Action::GameOptions(n) => app.open_game_options(&n, crate::views::gameoptions::Tab::Video),
             Action::Select(n) => app.select_instance(&n),
             Action::New => app.instance_dialog = Some(InstanceDialog::new_instance(app, None)),
             Action::SaveServer => {

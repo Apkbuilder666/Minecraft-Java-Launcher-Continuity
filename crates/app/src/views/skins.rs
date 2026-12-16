@@ -175,6 +175,10 @@ enum AfterDiscard {
 
 pub struct SkinsUi {
     pub mode: Mode,
+    /// Preview animation, its clock and whether it is paused.
+    pub pose: skin::Pose,
+    pose_time: f32,
+    pose_paused: bool,
     pub cape: capes::CapeState,
     loaded: bool,
     pub library: Vec<SkinEntry>,
@@ -209,6 +213,16 @@ pub struct SkinsUi {
 impl Default for SkinsUi {
     fn default() -> Self {
         Self {
+            // developer aid (screenshots): MCLAUNCH_POSE=walk|run|wave|sit
+            pose: match std::env::var("MCLAUNCH_POSE").as_deref() {
+                Ok("walk") => skin::Pose::Walk,
+                Ok("run") => skin::Pose::Run,
+                Ok("wave") => skin::Pose::Wave,
+                Ok("sit") => skin::Pose::Sit,
+                _ => skin::Pose::Still,
+            },
+            pose_time: 0.35,
+            pose_paused: false,
             mode: Mode::Skin,
             cape: Default::default(),
             loaded: false,
@@ -1126,11 +1140,18 @@ fn viewport(app: &mut McApp, ui: &mut Ui) {
             }
         }
     }
+    // Animation clock (paused: the pose holds still, easier to paint).
+    if st.pose.animated() && !st.pose_paused {
+        st.pose_time += ui.input(|i| i.stable_dt).min(0.1);
+        ui.ctx().request_repaint();
+    }
     let opts = if cape_mode {
         RenderOptions {
             grid: st.grid,
             highlight,
             background: None,
+            pose: st.pose,
+            time: st.pose_time,
             ..Default::default()
         }
     } else {
@@ -1143,6 +1164,8 @@ fn viewport(app: &mut McApp, ui: &mut Ui) {
             grid: st.grid,
             highlight,
             background: None,
+            pose: st.pose,
+            time: st.pose_time,
         }
     };
     let ed = match st.mode {
@@ -1360,6 +1383,9 @@ fn tools_panel(app: &mut McApp, ui: &mut Ui) {
     colour_card(ui, &pal, st);
     ui.add_space(8.0);
 
+    pose_card(ui, &pal, st);
+    ui.add_space(8.0);
+
     widgets::card(ui, &pal, |ui| {
         ui.label(RichText::new("View").strong());
         ui.horizontal(|ui| {
@@ -1407,6 +1433,32 @@ fn tools_panel(app: &mut McApp, ui: &mut Ui) {
     if export {
         app.export_skin();
     }
+}
+
+/// Pose / animation preview: still, walk, run, wave, sit.
+pub(super) fn pose_card(ui: &mut Ui, pal: &crate::theme::Palette, st: &mut SkinsUi) {
+    widgets::card(ui, pal, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Pose").strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if st.pose.animated() {
+                    let label = if st.pose_paused { "▶ Play" } else { "⏸ Pause" };
+                    if ui.small_button(label).on_hover_text("Pause to paint on a pose").clicked() {
+                        st.pose_paused = !st.pose_paused;
+                    }
+                }
+            });
+        });
+        ui.horizontal_wrapped(|ui| {
+            for p in skin::Pose::ALL {
+                if ui.selectable_label(st.pose == p, p.label()).clicked() {
+                    st.pose = p;
+                    st.pose_paused = false;
+                }
+            }
+        });
+        ui.label(widgets::dim("See the skin move. You can keep painting while it does.", pal));
+    });
 }
 
 /// The colour picker, palette and recent colours.

@@ -12,6 +12,7 @@ pub mod modcheck;
 pub mod modloader;
 pub mod modpack;
 pub mod modrinth;
+pub mod mldeps;
 pub mod mods;
 pub mod optifine;
 pub mod servers;

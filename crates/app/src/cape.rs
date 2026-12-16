@@ -299,6 +299,41 @@ mod tests {
     }
 
     #[test]
+    fn poses_move_the_right_parts() {
+        use skin::{pose_turns, BodyPart, ModelKind, Pose};
+        let apply = |p: [f32; 3], turns: &[([f32; 3], f32, f32, f32)]| {
+            let mut v = p;
+            for (pivot, rx, ry, rz) in turns {
+                let d = [v[0] - pivot[0], v[1] - pivot[1], v[2] - pivot[2]];
+                let (sx, cx) = rx.sin_cos();
+                let d = [d[0], d[1] * cx - d[2] * sx, d[1] * sx + d[2] * cx];
+                let (sy, cy) = ry.sin_cos();
+                let d = [d[0] * cy + d[2] * sy, d[1], -d[0] * sy + d[2] * cy];
+                let (sz, cz) = rz.sin_cos();
+                let d = [d[0] * cz - d[1] * sz, d[0] * sz + d[1] * cz, d[2]];
+                v = [d[0] + pivot[0], d[1] + pivot[1], d[2] + pivot[2]];
+            }
+            v
+        };
+        // Still: nothing moves.
+        assert!(pose_turns(ModelKind::Player, BodyPart::RightLeg, Pose::Still, 1.0).is_empty());
+        // Sit: the foot (bottom of the leg) ends up in front, near hip height.
+        let foot = apply([-2.0, 0.0, 0.0], &pose_turns(ModelKind::Player, BodyPart::RightLeg, Pose::Sit, 0.0));
+        assert!(foot[2] > 10.0 && foot[1] > 8.0, "{foot:?}");
+        // Wave: the right hand goes above the head, on the right (-x).
+        let hand = apply([-6.0, 12.0, 0.0], &pose_turns(ModelKind::Player, BodyPart::RightArm, Pose::Wave, 0.0));
+        assert!(hand[1] > 28.0 && hand[0] < -6.0, "{hand:?}");
+        // Walk: the legs swing opposite ways.
+        let t = 0.26; // sin(6t) > 0
+        let r = apply([-2.0, 0.0, 0.0], &pose_turns(ModelKind::Player, BodyPart::RightLeg, Pose::Walk, t));
+        let l = apply([2.0, 0.0, 0.0], &pose_turns(ModelKind::Player, BodyPart::LeftLeg, Pose::Walk, t));
+        assert!(r[2] > 1.0 && l[2] < -1.0, "{r:?} {l:?}");
+        // Run: the cape's bottom lifts out behind.
+        let hem = apply([0.0, 8.0, -3.0], &pose_turns(ModelKind::Cape, BodyPart::Body, Pose::Run, 0.0));
+        assert!(hem[2] < -8.0 && hem[1] > 8.0, "{hem:?}");
+    }
+
+    #[test]
     fn elytra_model_uses_the_elytra_texture() {
         let m = skin::Model::elytra();
         // two wings, each a 10×20×2 box

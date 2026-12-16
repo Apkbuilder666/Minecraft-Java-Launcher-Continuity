@@ -61,6 +61,8 @@ pub struct ModsUi {
     /// Fingerprint of `mods/` (names, sizes, times) and when it was read:
     /// a change outside the launcher rescans and rechecks by itself.
     watch: Option<(u64, std::time::Instant)>,
+    /// ModLoader dependency finder (ModLoader instances).
+    pub mldeps: crate::views::mldeps::MlDepsUi,
 }
 
 /// Minecraft version → compatible loader → mod version.
@@ -174,6 +176,7 @@ impl Default for ModsUi {
             issues: Vec::new(),
             issues_open: false,
             watch: None,
+            mldeps: crate::views::mldeps::MlDepsUi::new(),
         }
     }
 }
@@ -227,7 +230,7 @@ impl McApp {
         if self.mods_ui.watch.is_some_and(|(_, t)| now.duration_since(t).as_millis() < 900) {
             return;
         }
-        let sig = mods_fingerprint(&self.services().paths.instance_dir(&n).join("mods"));
+        let sig = folder_fingerprint(&self.services().paths.instance_dir(&n).join("mods"));
         let changed = self.mods_ui.watch.is_some_and(|(old, _)| old != sig);
         self.mods_ui.watch = Some((sig, now));
         if changed && !self.mods_ui.loading {
@@ -274,7 +277,7 @@ impl McApp {
     fn pick_mod_jars(&mut self) {
         let dialog = rfd::AsyncFileDialog::new()
             .set_title("Add mods")
-            .add_filter("Mod jar", &["jar"])
+            .add_filter("Mod jar or zip", &["jar", "zip"])
             .pick_files();
         let b = self.backend.clone();
         self.backend.spawn(async move {
@@ -517,10 +520,11 @@ enum Action {
     Fix(mclaunch_loaders::modcheck::Fix),
     Details(ProjectRef, String),
     Recheck,
+    ScanModLoader(String),
 }
 
 /// Names, sizes and modified times of the jars in a folder, as one number.
-fn mods_fingerprint(dir: &std::path::Path) -> u64 {
+pub(crate) fn folder_fingerprint(dir: &std::path::Path) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut entries: Vec<(String, u64, u128)> = std::fs::read_dir(dir)
         .map(|rd| {
@@ -740,6 +744,7 @@ fn body(app: &mut McApp, ui: &mut Ui, browse_mode: bool) {
                 app.mods_ui.issues_open = true;
                 app.refresh_mods();
             }
+            Action::ScanModLoader(n) => app.scan_modloader_deps(n),
             Action::Url(u) => {
                 if let Err(e) = open::that_detached(&u) {
                     app.toast(ToastKind::Error, format!("Cannot open {u}: {e}"));
@@ -751,6 +756,17 @@ fn body(app: &mut McApp, ui: &mut Ui, browse_mode: bool) {
 
 fn installed_tab(app: &mut McApp, ui: &mut Ui, actions: &mut Vec<Action>) {
     let pal = app.pal;
+    // ModLoader instances: the (experimental) dependency finder on top.
+    if let Some(ModsTarget::Instance(n)) = app.mods_ui.target.clone() {
+        if app.instances.iter().any(|i| i.name == n && i.loader == LoaderKind::ModLoader) {
+            let mut acts = Vec::new();
+            crate::views::mldeps::card(app, ui, &n, &mut acts);
+            actions.extend(acts.into_iter().map(|a| match a {
+                crate::views::mldeps::Act::Scan => Action::ScanModLoader(n.clone()),
+                crate::views::mldeps::Act::Url(u) => Action::Url(u),
+            }));
+        }
+    }
     let st = &mut app.mods_ui;
     ui.horizontal(|ui| {
         ui.add(

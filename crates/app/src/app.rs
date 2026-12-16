@@ -186,6 +186,7 @@ pub struct McApp {
     pub server_tabs: views::server_tabs::ServerTabsUi,
     pub settings_ui: views::settings_tabs::SettingsUi,
     pub details_ui: views::details::DetailsUi,
+    pub game_options: views::gameoptions::GameOptionsUi,
     pub export_dialog: Option<views::share::ExportDialog>,
     pub import_dialog: Option<views::share::ImportDialog>,
     /// Required Java major per installed version id (0 = loading).
@@ -284,6 +285,7 @@ impl McApp {
             server_tabs: Default::default(),
             settings_ui: Default::default(),
             details_ui: Default::default(),
+            game_options: Default::default(),
             export_dialog: None,
             import_dialog: None,
             version_java: HashMap::new(),
@@ -940,10 +942,16 @@ impl McApp {
                 .filter_map(|f| f.path.clone())
                 .collect()
         });
+        // ModLoader mods often come as zips: on the Mods screen of a
+        // ModLoader instance those are mods too.
+        let modloader_target = matches!(&self.mods_ui.target, Some(views::mods::ModsTarget::Instance(n))
+            if self.instances.iter().any(|i| &i.name == n && i.loader == mclaunch_core::LoaderKind::ModLoader));
         let all_jars = !dropped.is_empty()
-            && dropped
-                .iter()
-                .all(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("jar")));
+            && dropped.iter().all(|p| {
+                p.extension().is_some_and(|e| {
+                    e.eq_ignore_ascii_case("jar") || (modloader_target && e.eq_ignore_ascii_case("zip"))
+                })
+            });
         if self.screen == Screen::Skins
             && self.skins_ui.mode == views::skins::Mode::Cape
             && views::skins::all_png(&dropped)
@@ -1092,6 +1100,29 @@ pub(crate) fn job_text(job: &JobState) -> (f32, String) {
 }
 
 impl eframe::App for McApp {
+    /// Closing the launcher stops its local servers cleanly (`stop`, so
+    /// the world is saved) instead of leaving them running unseen.
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if self.running_servers.is_empty() {
+            return;
+        }
+        let pids: Vec<u32> = self
+            .running_servers
+            .values()
+            .map(|s| {
+                s.stop.notify_one();
+                s.pid.load(std::sync::atomic::Ordering::Relaxed)
+            })
+            .filter(|p| *p != 0)
+            .collect();
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(20)
+            && pids.iter().any(|p| crate::serverstats::process_memory_mb(*p).is_some())
+        {
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
+
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.frames += 1;
         self.handle_events();
@@ -1132,8 +1163,10 @@ impl eframe::App for McApp {
         views::accounts::dialog(self, ctx);
         crate::modcheck::dialog(self, ctx);
         views::share::dialogs(self, ctx);
+        views::gameoptions::window(self, ctx);
         crate::selfupdate::dialog(self, ctx);
         self.toasts_ui(ctx);
+        self.servers_tick();
         if self.game.is_some() || !self.running_servers.is_empty() {
             ctx.request_repaint_after(Duration::from_secs(1));
         }

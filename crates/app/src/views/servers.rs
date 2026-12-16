@@ -17,6 +17,7 @@ pub enum ServerTab {
     #[default]
     Console,
     Players,
+    Performance,
     Appearance,
     Properties,
 }
@@ -41,6 +42,9 @@ pub struct ServersUi {
     pub tab: ServerTab,
     /// Editable copy of the selected server's properties.
     pub props: Option<(String, ServerProperties)>,
+    /// Developer aid (screenshots): install if needed and start this
+    /// server once (`MCLAUNCH_START_SERVER`).
+    pub dev_start: Option<String>,
 }
 
 impl Default for ServersUi {
@@ -48,6 +52,7 @@ impl Default for ServersUi {
         // developer aid (screenshots): open a tab at startup
         let tab = match std::env::var("MCLAUNCH_SERVER_TAB").as_deref() {
             Ok("players") => ServerTab::Players,
+            Ok("performance") => ServerTab::Performance,
             Ok("appearance") => ServerTab::Appearance,
             Ok("properties") => ServerTab::Properties,
             _ => ServerTab::Console,
@@ -60,6 +65,7 @@ impl Default for ServersUi {
             console_input: String::new(),
             tab,
             props: None,
+            dev_start: std::env::var("MCLAUNCH_START_SERVER").ok(),
         }
     }
 }
@@ -237,6 +243,7 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
                 let online = app.running_servers.get(&cfg.name).map(|s| s.players.len()).unwrap_or(0);
                 let players = if online > 0 { format!("👥 Players ({online})") } else { "👥 Players".to_string() };
                 ui.selectable_value(&mut app.servers_ui.tab, ServerTab::Players, players);
+                ui.selectable_value(&mut app.servers_ui.tab, ServerTab::Performance, "📈 Performance");
                 ui.selectable_value(&mut app.servers_ui.tab, ServerTab::Appearance, "🎨 Icon & MOTD");
                 ui.selectable_value(&mut app.servers_ui.tab, ServerTab::Properties, "⚙ server.properties");
             });
@@ -245,6 +252,7 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
                 ServerTab::Console => console(app, ui, &cfg, running.is_some(), &mut actions),
                 ServerTab::Players => crate::views::server_tabs::players_tab(app, ui, &cfg, running.is_some()),
                 ServerTab::Appearance => crate::views::server_tabs::appearance_tab(app, ui, &cfg),
+                ServerTab::Performance => crate::views::server_tabs::performance_tab(app, ui, &cfg),
                 ServerTab::Properties => properties_form(app, ui, &cfg, &mut actions),
             }
         });

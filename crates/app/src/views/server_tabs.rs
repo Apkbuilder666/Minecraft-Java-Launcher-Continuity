@@ -233,6 +233,86 @@ fn name_list_card(ui: &mut Ui, pal: &crate::theme::Palette, title: &str, text: &
     });
 }
 
+// ---------------------------------------------------------- performance
+
+pub fn performance_tab(app: &mut McApp, ui: &mut Ui, cfg: &ServerConfig) {
+    use crate::serverstats::{Series, KEEP};
+    let pal = app.pal;
+    let Some(s) = app.running_servers.get(&cfg.name) else {
+        widgets::card(ui, &pal, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new("The server is stopped").strong());
+            ui.label(widgets::dim("Start it to see its TPS, memory and players over the last 30 minutes.", &pal));
+        });
+        return;
+    };
+    ui.ctx().request_repaint_after(Duration::from_secs(1));
+    let now = Instant::now();
+    let pts = |series: &Series| -> Vec<(f32, f64)> {
+        series.points.iter().map(|p| (now.duration_since(p.at).as_secs_f32(), p.value)).collect()
+    };
+    let span = KEEP.as_secs_f32().min(s.started.elapsed().as_secs_f32().max(60.0));
+    let max_players = app
+        .servers_ui
+        .props
+        .as_ref()
+        .filter(|(n, _)| n == &cfg.name)
+        .and_then(|(_, p)| p.get("max-players").and_then(|v| v.trim().parse::<f64>().ok()));
+
+    // Current values.
+    let w = ((ui.available_width() - 2.0 * 10.0) / 3.0).max(150.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        let tps = match (s.stats.tps_command, s.stats.tps.last()) {
+            (None, _) => "n/a".to_string(),
+            (_, Some(t)) => format!("{t:.1}"),
+            (_, None) if !s.ready => "starting…".into(),
+            (_, None) => "…".into(),
+        };
+        widgets::stat_tile(ui, &pal, "TPS (20 = full speed)", tps, w);
+        let mem = s.stats.memory_mb.last().map(|m| format!("{:.0} / {} MB", m, cfg.ram_mb)).unwrap_or_else(|| "…".into());
+        widgets::stat_tile(ui, &pal, "Memory", mem, w);
+        let players = match max_players {
+            Some(m) => format!("{} / {m:.0}", s.players.len()),
+            None => s.players.len().to_string(),
+        };
+        widgets::stat_tile(ui, &pal, "Players online", players, w);
+    });
+    ui.add_space(10.0);
+    let span_label = if span >= 120.0 { format!("last {:.0} minutes", span / 60.0) } else { "last minute".into() };
+    egui::ScrollArea::vertical().id_salt("server_perf").auto_shrink([false, false]).show(ui, |ui| {
+        let chart = |ui: &mut Ui, title: &str, note: &str, data: Vec<(f32, f64)>, top: Option<f64>, limit: Option<f64>, color: egui::Color32, unit: &str| {
+            widgets::card(ui, &pal, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(title).strong());
+                    ui.label(widgets::dim(note, &pal));
+                });
+                widgets::line_chart(ui, &pal, &data, span, top, limit, color, 110.0, unit);
+            });
+            ui.add_space(8.0);
+        };
+        let tps_color = match s.stats.tps.last() {
+            Some(t) if t < 15.0 => pal.danger,
+            Some(t) if t < 19.0 => pal.warn,
+            _ => pal.accent,
+        };
+        match s.stats.tps_command {
+            Some(cmd) => chart(ui, "TPS", &format!("{span_label} · from \"{cmd}\" every 15 s"), pts(&s.stats.tps), Some(20.0), None, tps_color, ""),
+            None => {
+                widgets::card(ui, &pal, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new("TPS").strong());
+                    ui.label(widgets::dim("This server has no command that reports TPS (vanilla and Fabric before 1.20.3).", &pal));
+                });
+                ui.add_space(8.0);
+            }
+        }
+        chart(ui, "Memory", &format!("{span_label} · dashed line: the RAM setting"), pts(&s.stats.memory_mb), None, Some(cfg.ram_mb as f64), pal.info, " MB");
+        chart(ui, "Players", &span_label, pts(&s.stats.players), max_players.map(|m| m.max(1.0)), None, pal.accent, "");
+    });
+}
+
 // ----------------------------------------------------------- appearance
 
 fn load_appearance(app: &mut McApp, ctx: &egui::Context, name: &str) -> Appearance {

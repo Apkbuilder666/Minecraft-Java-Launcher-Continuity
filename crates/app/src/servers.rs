@@ -22,6 +22,12 @@ pub struct RunningServer {
     pub players: std::collections::BTreeSet<String>,
     /// The next line holds the names of a pre-1.13 `list` reply.
     list_next: bool,
+    /// Process id of the server (0 until it started).
+    pub pid: Arc<std::sync::atomic::AtomicU32>,
+    /// The server said "Done": it answers commands.
+    pub ready: bool,
+    /// TPS, memory and players over time (Performance tab).
+    pub stats: crate::serverstats::ServerStats,
 }
 
 fn pick_java(
@@ -60,7 +66,16 @@ impl McApp {
     }
 
     pub fn push_server_line(&mut self, name: &str, line: String) {
+        // Paper colours its console with terminal codes; show plain text.
+        let line = crate::serverstats::strip_ansi(&line);
         if let Some(s) = self.running_servers.get_mut(name) {
+            if line.contains("Done (") && line.contains("help") {
+                s.ready = true;
+            }
+            // Answers to the automatic TPS poll stay out of the console.
+            if !s.stats.on_line(&line) {
+                return;
+            }
             if std::mem::take(&mut s.list_next) {
                 s.players = message_of(&line).split(',').map(|n| n.trim().to_string()).filter(|n| valid_player(n)).collect();
             } else {
@@ -155,6 +170,7 @@ impl McApp {
         }
         let runtimes = self.java.clone();
         let (stdin_tx, stdin_rx) = mpsc::unbounded_channel();
+        let pid: Arc<std::sync::atomic::AtomicU32> = Arc::default();
         let stop = Arc::new(Notify::new());
         self.running_servers.insert(
             name.to_string(),
@@ -164,6 +180,9 @@ impl McApp {
                 started: Instant::now(),
                 players: Default::default(),
                 list_next: false,
+                pid: pid.clone(),
+                ready: false,
+                stats: crate::serverstats::ServerStats::new(cfg.kind, &cfg.mc_version),
             },
         );
         let name = name.to_string();
@@ -183,7 +202,7 @@ impl McApp {
                     let n = n2.clone();
                     b2.apply(move |app| app.push_server_line(&n, l));
                 });
-                let code = mclaunch_server::run(cfg, dir, java, on_line, stdin_rx, stop).await?;
+                let code = mclaunch_server::run_with_pid(cfg, dir, java, on_line, stdin_rx, stop, pid).await?;
                 anyhow::Ok(code)
             }
             .await;
@@ -204,6 +223,58 @@ impl McApp {
                 }
             });
         });
+    }
+
+    /// Every frame: sample players and memory every 5 s and ask for the
+    /// TPS every 15 s, for each running server.
+    pub fn servers_tick(&mut self) {
+        use crate::serverstats::{process_memory_mb, SAMPLE_EVERY, TPS_EVERY};
+        if let Some(name) = self.servers_ui.dev_start.clone() {
+            if let Some(cfg) = self.servers.iter().find(|s| s.name == name).cloned() {
+                if self.servers_ui.installing.is_empty() && !self.java.is_empty() {
+                    if cfg.is_installed(&self.services().paths) {
+                        self.servers_ui.dev_start = None;
+                        self.servers_ui.selected = Some(name.clone());
+                        self.start_server(&name);
+                    } else {
+                        self.install_server(cfg, false);
+                    }
+                }
+            }
+        }
+        let now = Instant::now();
+        let mut mem_reads = Vec::new();
+        for (name, s) in self.running_servers.iter_mut() {
+            if s.stats.last_sample.is_none_or(|t| now.duration_since(t) >= SAMPLE_EVERY) {
+                s.stats.last_sample = Some(now);
+                s.stats.players.push(s.players.len() as f64);
+                let pid = s.pid.load(std::sync::atomic::Ordering::Relaxed);
+                if pid != 0 {
+                    mem_reads.push((name.clone(), pid));
+                }
+            }
+            if let Some(cmd) = s.stats.tps_command.filter(|_| s.ready) {
+                if s.stats.last_tps_poll.is_none_or(|t| now.duration_since(t) >= TPS_EVERY) {
+                    s.stats.last_tps_poll = Some(now);
+                    s.stats.awaiting_reply = Some(now + crate::serverstats::REPLY_WINDOW);
+                    // straight to the server: no "> tps" in the console
+                    let _ = s.stdin.send(cmd.to_string());
+                }
+            }
+        }
+        for (name, pid) in mem_reads {
+            let b = self.backend.clone();
+            self.backend.spawn(async move {
+                let mb = tokio::task::spawn_blocking(move || process_memory_mb(pid)).await.ok().flatten();
+                if let Some(mb) = mb {
+                    b.apply(move |app| {
+                        if let Some(s) = app.running_servers.get_mut(&name) {
+                            s.stats.memory_mb.push(mb);
+                        }
+                    });
+                }
+            });
+        }
     }
 
     pub fn stop_server(&mut self, name: &str) {

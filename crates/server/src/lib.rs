@@ -470,8 +470,22 @@ pub async fn run(
     dir: PathBuf,
     java: PathBuf,
     on_line: Arc<dyn Fn(String) + Send + Sync>,
+    stdin: mpsc::UnboundedReceiver<String>,
+    stop: Arc<Notify>,
+) -> Result<Option<i32>> {
+    run_with_pid(cfg, dir, java, on_line, stdin, stop, Arc::default()).await
+}
+
+/// [`run`], and `pid` is set to the server's process id once it started
+/// (for the performance view).
+pub async fn run_with_pid(
+    cfg: ServerConfig,
+    dir: PathBuf,
+    java: PathBuf,
+    on_line: Arc<dyn Fn(String) + Send + Sync>,
     mut stdin: mpsc::UnboundedReceiver<String>,
     stop: Arc<Notify>,
+    pid: Arc<std::sync::atomic::AtomicU32>,
 ) -> Result<Option<i32>> {
     let args = command_args(&cfg)?;
     if !eula_accepted(&dir) {
@@ -495,6 +509,7 @@ pub async fn run(
     let mut child = cmd
         .spawn()
         .map_err(|e| ServerError::Failed(format!("could not start Java: {e}")))?;
+    pid.store(child.id().unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
     let mut child_in = child.stdin.take();
     for stream in [
         child

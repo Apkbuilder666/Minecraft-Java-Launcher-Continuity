@@ -22,6 +22,11 @@ pub struct Harness {
 
 impl Harness {
     pub fn new(root: &Path, instances: &[&str]) -> Self {
+        Self::with_network(root, instances, false)
+    }
+
+    /// `online`: the app may use the network (for opt-in live tests).
+    pub fn with_network(root: &Path, instances: &[&str], online: bool) -> Self {
         let safe = mclaunch_safety::SafePath::new(root).unwrap();
         let paths = LauncherPaths::new(safe.root());
         paths.ensure_layout().unwrap();
@@ -32,7 +37,8 @@ impl Harness {
         }
         let config = Config {
             accounts: vec!["Steve".into()],
-            offline_mode: true,
+            offline_mode: !online,
+            check_launcher_updates: false,
             ..Default::default()
         };
         let rt = tokio::runtime::Builder::new_multi_thread()
@@ -42,7 +48,7 @@ impl Harness {
         let services = crate::backend::Services {
             paths: paths.clone(),
             safe,
-            http: mclaunch_download::Http::new(true).unwrap(),
+            http: mclaunch_download::Http::new(!online).unwrap(),
             threads: Arc::new(AtomicUsize::new(4)),
         };
         let ctx = egui::Context::default();
@@ -362,4 +368,150 @@ fn mods_screen_updates_by_itself() {
     // Deleted outside the launcher: the list and the problem go away.
     std::fs::remove_file(mods.join("forge-only.jar")).unwrap();
     h.run_until(|app| app.mods_ui.installed.is_empty() && app.mods_ui.issues.is_empty());
+}
+
+#[test]
+fn game_options_rebind_and_pack_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = Harness::new(dir.path(), &["Alpha"]);
+    let idir = dir.path().join("instances/Alpha");
+    std::fs::create_dir_all(idir.join("resourcepacks")).unwrap();
+    std::fs::write(idir.join("resourcepacks/Extra.zip"), b"x").unwrap();
+    std::fs::write(
+        idir.join("options.txt"),
+        "version:3955\nfov:0.0\nresourcePacks:[\"vanilla\",\"file/mclaunch-skin-a.zip\"]\nkey_key.forward:key.keyboard.w\nkey_key.jump:key.keyboard.space\n",
+    )
+    .unwrap();
+    h.app.open_game_options("Alpha", crate::views::gameoptions::Tab::Controls);
+    h.step(Vec::new());
+    h.step(Vec::new());
+    // Click "W" (Walk forwards), press G.
+    h.click("W", 0);
+    h.step(vec![egui::Event::Key {
+        key: egui::Key::G,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    h.step(Vec::new());
+    assert!(h.labels().iter().any(|l| l == "G"), "{:?}", h.labels());
+    h.click("💾 Save", 0);
+    h.step(Vec::new());
+    assert!(std::fs::read_to_string(idir.join("options.txt")).unwrap().contains("key_key.forward:key.keyboard.g\n"));
+    // Resource packs: turn Extra.zip on.
+    h.click("🎨 Resource packs", 0);
+    h.step(Vec::new());
+    h.click("⬅ Turn on", 0);
+    // the window grows and re-centres over the next frames
+    h.step(Vec::new());
+    h.step(Vec::new());
+    h.click("💾 Save", 0);
+    h.step(Vec::new());
+    let text = std::fs::read_to_string(idir.join("options.txt")).unwrap();
+    assert!(text.contains("key_key.forward:key.keyboard.g\n"), "{text}");
+    assert!(text.contains("key_key.jump:key.keyboard.space\n"));
+    assert!(
+        text.contains("resourcePacks:[\"vanilla\",\"file/Extra.zip\",\"file/mclaunch-skin-a.zip\"]"),
+        "{text}"
+    );
+    assert!(text.starts_with("version:3955\nfov:0.0\n"), "other lines kept");
+}
+
+/// A real Paper server: installed, started, and its Performance tab gets
+/// TPS, memory and player samples; the automatic TPS polls stay out of the
+/// console. Needs the internet and Java 21:
+/// `cargo test -p mclaunch -- --ignored --nocapture live_server_performance`
+#[test]
+#[ignore]
+fn live_server_performance() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = Harness::with_network(dir.path(), &[], true);
+    h.run_until(|app| !app.java_scanning && !app.java.is_empty());
+    let cfg = mclaunch_server::ServerConfig {
+        name: "Perf".into(),
+        kind: mclaunch_server::ServerKind::Paper,
+        mc_version: "1.21.1".into(),
+        ram_mb: 1536,
+        ..Default::default()
+    };
+    h.app.install_server(cfg, true);
+    let start = Instant::now();
+    while !(h.app.servers_ui.installing.is_empty() && h.app.servers.iter().any(|s| s.name == "Perf")) {
+        assert!(start.elapsed() < Duration::from_secs(600), "install timed out");
+        h.step(Vec::new());
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let sdir = dir.path().join("servers/Perf");
+    mclaunch_server::set_eula(&h.app.services().safe.clone(), &sdir, true).unwrap();
+    // a free port, so another server on 25565 doesn't matter
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut props = mclaunch_server::read_properties(&sdir);
+    props.set("server-port", &port.to_string());
+    mclaunch_server::write_properties(&h.app.services().safe.clone(), &sdir, &props).unwrap();
+    h.app.start_server("Perf");
+    let start = Instant::now();
+    loop {
+        assert!(start.elapsed() < Duration::from_secs(300), "no samples: {:?}", h.app.server_logs.get("Perf").map(|l| l.iter().rev().take(15).cloned().collect::<Vec<_>>()));
+        h.step(Vec::new());
+        std::thread::sleep(Duration::from_millis(200));
+        let Some(s) = h.app.running_servers.get("Perf") else { continue };
+        if s.stats.tps.points.len() >= 2 && s.stats.memory_mb.points.len() >= 2 {
+            break;
+        }
+    }
+    let s = &h.app.running_servers["Perf"];
+    println!("TPS {:?}, memory {:?} MB, players {:?}", s.stats.tps.last(), s.stats.memory_mb.last(), s.stats.players.last());
+    assert!(s.stats.tps.last().unwrap() > 5.0);
+    assert!(s.stats.memory_mb.last().unwrap() > 100.0);
+    let log = &h.app.server_logs["Perf"];
+    assert!(!log.iter().any(|l| l.contains("TPS from last")), "automatic polls are hidden: {log:?}");
+    h.app.stop_server("Perf");
+    let start = Instant::now();
+    while h.app.running_servers.contains_key("Perf") && start.elapsed() < Duration::from_secs(60) {
+        h.step(Vec::new());
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// A class file whose constant pool names `classes` (enough for the
+/// ModLoader dependency finder).
+fn class_naming(classes: &[&str]) -> Vec<u8> {
+    let mut out = vec![0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 50];
+    out.extend(((classes.len() * 2 + 1) as u16).to_be_bytes());
+    for c in classes {
+        out.push(1);
+        out.extend((c.len() as u16).to_be_bytes());
+        out.extend(c.as_bytes());
+    }
+    for i in 0..classes.len() {
+        out.push(7);
+        out.extend(((i + 1) as u16).to_be_bytes());
+    }
+    out
+}
+
+#[test]
+fn modloader_dependency_finder_card() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = Harness::new(dir.path(), &["Old"]);
+    h.app.instances[0].loader = mclaunch_core::LoaderKind::ModLoader;
+    h.app.instances[0].mc_version = "1.2.5".into();
+    let mods = dir.path().join("instances/Old/mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    let mut z = zip::ZipWriter::new(std::fs::File::create(mods.join("Planes.zip")).unwrap());
+    z.start_file("mod_Planes.class", zip::write::SimpleFileOptions::default()).unwrap();
+    std::io::Write::write_all(&mut z, &class_naming(&["mod_Planes", "BaseModMp", "PlayerBase"])).unwrap();
+    z.finish().unwrap();
+    h.click("🔌  Mods", 0);
+    h.run_until(|app| app.mods_ui.loaded_for.is_some() && !app.mods_ui.loading);
+    assert_eq!(h.app.mods_ui.installed.len(), 1, "ModLoader zips are listed");
+    assert!(h.labels().iter().any(|l| l == "ModLoader dependency finder"), "{:?}", h.labels());
+    h.click("🔍 Scan mods", 0);
+    h.run_until(|app| app.mods_ui.mldeps.results.is_some());
+    h.step(Vec::new());
+    let labels = h.labels();
+    assert!(labels.iter().any(|l| l == "Missing: ModLoaderMP, PlayerAPI"), "{labels:?}");
+    assert!(labels.iter().any(|l| l == "Modrinth ↗"), "ModLoaderMP is on Modrinth");
+    assert_eq!(labels.iter().filter(|l| *l == "MCArchive ↗").count(), 2);
 }

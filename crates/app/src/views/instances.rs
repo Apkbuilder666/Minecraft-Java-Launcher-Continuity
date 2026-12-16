@@ -80,6 +80,7 @@ enum Action {
     Import,
     Worlds(String),
     Export(String),
+    GameOptions(String),
 }
 
 pub fn show(app: &mut McApp, ui: &mut Ui) {
@@ -221,6 +222,10 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
                                                         actions.push(Action::Export(inst.name.clone()));
                                                         ui.close_menu();
                                                     }
+                                                    if ui.button("⚙ Game options…").clicked() {
+                                                        actions.push(Action::GameOptions(inst.name.clone()));
+                                                        ui.close_menu();
+                                                    }
                                                     if ui.button("📋 Duplicate").clicked() {
                                                         actions.push(Action::Duplicate(inst.name.clone()));
                                                         ui.close_menu();
@@ -280,6 +285,7 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
             Action::Import => app.pick_instance_import(),
             Action::Worlds(n) => app.open_worlds(&n),
             Action::Export(n) => app.open_export(&n),
+            Action::GameOptions(n) => app.open_game_options(&n, crate::views::gameoptions::Tab::Video),
         }
     }
 }
