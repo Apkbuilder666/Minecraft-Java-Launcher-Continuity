@@ -286,7 +286,7 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
                     }
                 });
                 ui.add_space(6.0);
-                crate::views::skins::play_skin_picker(app, ui);
+                crate::views::skins::join_as_card(app, ui);
             });
 
             // Stats

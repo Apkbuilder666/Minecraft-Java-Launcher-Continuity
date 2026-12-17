@@ -1814,71 +1814,6 @@ fn gallery(app: &mut McApp, ctx: &egui::Context) {
     }
 }
 
-/// Play screen: which skin to join the game with.
-pub fn play_skin_picker(app: &mut McApp, ui: &mut Ui) {
-    let pal = app.pal;
-    if !app.skins_ui.loaded {
-        app.reload_skins();
-    }
-    let mut chosen = app.config.play_skin.clone();
-    if !chosen.is_empty() && !app.skins_ui.library.iter().any(|e| e.name == chosen) {
-        // the skin was deleted or renamed
-        chosen.clear();
-    }
-    let mut open_editor = false;
-    ui.horizontal(|ui| {
-        ui.label(widgets::dim("Skin:", &pal));
-        // small 3D head of the chosen skin
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), Sense::hover());
-        let entry = app
-            .skins_ui
-            .library
-            .iter()
-            .find(|e| e.name == chosen)
-            .map(|e| (e.image.clone(), e.arms));
-        if let Some((img, arms)) = entry {
-            let model = app.skins_ui.model(img.is_legacy(), arms);
-            let cam = Camera { yaw: 0.6, pitch: 0.3, distance: 30.0, target_y: 28.0 };
-            let opts = RenderOptions { parts: [true, false, false, false, false, false], ..Default::default() };
-            skin::render(ui.painter(), rect, &model, &img, &cam, &opts);
-        } else {
-            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "👤", egui::FontId::proportional(20.0), pal.dim);
-        }
-        let label = if chosen.is_empty() { "Game default".to_string() } else { chosen.clone() };
-        egui::ComboBox::from_id_salt("play_skin")
-            .selected_text(label)
-            .width(220.0)
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut chosen, String::new(), "Game default");
-                for e in &app.skins_ui.library {
-                    let fmt = if e.image.is_legacy() {
-                        "64×32"
-                    } else if e.arms == ArmModel::Slim {
-                        "slim"
-                    } else {
-                        "classic"
-                    };
-                    ui.selectable_value(&mut chosen, e.name.clone(), format!("{}  ({fmt})", e.name));
-                }
-            })
-            .response
-            .on_hover_text(
-                "Applied with a resource pack when the game starts (texture pack before 1.6). \
-                 You see it on yourself (F5); other players see a default skin.",
-            );
-        if ui.button("👤 Edit skins").clicked() {
-            open_editor = true;
-        }
-    });
-    if chosen != app.config.play_skin {
-        app.config.play_skin = chosen;
-        app.save_config();
-    }
-    if open_editor {
-        app.screen = crate::app::Screen::Skins;
-    }
-}
-
 /// Is every dropped file a PNG (then it is a skin import)?
 pub fn all_png(files: &[PathBuf]) -> bool {
     !files.is_empty() && files.iter().all(|p| is_png(p))
@@ -1894,6 +1829,120 @@ pub fn skin_drop(files: &[PathBuf]) -> bool {
 
 fn is_png(p: &Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"))
+}
+
+/// "Join as" on the Play screen: which character (skin) and which cape (worn
+/// on the elytra) the game starts with, with a turning 3D preview of both.
+pub fn join_as_card(app: &mut McApp, ui: &mut Ui) {
+    let pal = app.pal;
+    if !app.skins_ui.loaded {
+        app.reload_skins();
+    }
+    if !app.skins_ui.cape.loaded {
+        app.reload_capes();
+    }
+    let mut skin = app.config.play_skin.clone();
+    if !skin.is_empty() && !app.skins_ui.library.iter().any(|e| e.name == skin) {
+        skin.clear(); // deleted or renamed
+    }
+    let mut cape = app.config.play_cape.clone();
+    if !cape.is_empty() && !app.skins_ui.cape.library.iter().any(|c| c.name == cape) {
+        cape.clear();
+    }
+    let mut go_skins = false;
+    let mut go_capes = false;
+    widgets::card(ui, &pal, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            // the character walking, slowly turning to show the cape
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(92.0, 138.0), Sense::hover());
+            let painter = ui.painter_at(rect);
+            painter.rect_filled(rect, 8.0, pal.panel);
+            let t = ui.input(|i| i.time) as f32;
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+            let entry = app.skins_ui.library.iter().find(|e| e.name == skin).map(|e| (e.image.clone(), e.arms));
+            if let Some((img, arms)) = entry {
+                let model = app.skins_ui.model(img.is_legacy(), arms);
+                let cam = Camera { yaw: 0.6 + t * 0.5, pitch: 0.1, distance: 66.0, target_y: 16.0 };
+                let opts = RenderOptions { pose: skin::Pose::Walk, time: t, ..Default::default() };
+                let cape_img = app.skins_ui.cape.library.iter().find(|c| c.name == cape).map(|c| c.image.clone());
+                let cape_model = app.skins_ui.cape.model.clone();
+                let mut scene: Vec<(&Model, &SkinImage)> = vec![(&model, &img)];
+                if let Some(ci) = &cape_img {
+                    scene.push((&cape_model, ci));
+                }
+                skin::render_scene(&painter, rect, &scene, &cam, &opts);
+            } else {
+                painter.text(rect.center(), egui::Align2::CENTER_CENTER, "👤", egui::FontId::proportional(40.0), pal.dim);
+            }
+            ui.add_space(6.0);
+            ui.vertical(|ui| {
+                ui.label(RichText::new("Join as").strong());
+                ui.add_space(2.0);
+                egui::Grid::new("join_as").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+                    ui.label(widgets::dim("Character", &pal));
+                    ui.horizontal(|ui| {
+                        let label = if skin.is_empty() { "Game default".to_string() } else { skin.clone() };
+                        egui::ComboBox::from_id_salt("join_skin").selected_text(label).width(200.0).height(320.0).show_ui(ui, |ui| {
+                            ui.selectable_value(&mut skin, String::new(), "Game default");
+                            for e in &app.skins_ui.library {
+                                let fmt = if e.image.is_legacy() {
+                                    "64×32"
+                                } else if e.arms == ArmModel::Slim {
+                                    "slim"
+                                } else {
+                                    "classic"
+                                };
+                                ui.selectable_value(&mut skin, e.name.clone(), format!("{}  ({fmt})", e.name));
+                            }
+                        });
+                        if ui.button("🎭 Characters…").on_hover_text("140 ready-made characters: pick one to play as").clicked() {
+                            app.skins_ui.gallery_open = true;
+                        }
+                        if ui.small_button("✏").on_hover_text("Edit skins").clicked() {
+                            go_skins = true;
+                        }
+                    });
+                    ui.end_row();
+                    ui.label(widgets::dim("Cape / elytra", &pal));
+                    ui.horizontal(|ui| {
+                        let label = if cape.is_empty() { "No cape".to_string() } else { cape.clone() };
+                        egui::ComboBox::from_id_salt("join_cape").selected_text(label).width(200.0).height(320.0).show_ui(ui, |ui| {
+                            ui.selectable_value(&mut cape, String::new(), "No cape");
+                            for c in &app.skins_ui.cape.library {
+                                ui.selectable_value(&mut cape, c.name.clone(), &c.name);
+                            }
+                        });
+                        if ui.small_button("✏").on_hover_text("Make or paint capes").clicked() {
+                            go_capes = true;
+                        }
+                    });
+                    ui.end_row();
+                });
+                ui.label(widgets::dim(
+                    "Put on when the game starts: you see your character on yourself (F5), and the cape's design on your elytra (Minecraft 1.9+). Other players see the defaults.",
+                    &pal,
+                ));
+            });
+        });
+    });
+    if skin != app.config.play_skin || cape != app.config.play_cape {
+        app.config.play_skin = skin;
+        app.config.play_cape = cape;
+        app.save_config();
+    }
+    if go_skins {
+        app.set_skin_mode(Mode::Skin);
+        app.screen = crate::app::Screen::Skins;
+    }
+    if go_capes {
+        app.set_skin_mode(Mode::Cape);
+        app.screen = crate::app::Screen::Skins;
+    }
+    // the characters gallery works from the Play screen too
+    if app.screen == crate::app::Screen::Play {
+        gallery(app, ui.ctx());
+    }
 }
 
 #[cfg(test)]

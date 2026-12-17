@@ -8,7 +8,7 @@ use crate::app::{McApp, Screen, ToastKind};
 use crate::views::settings::open_path;
 use crate::widgets;
 
-pub const ICONS: &[&str] = &[
+pub(crate) const ICONS: &[&str] = &[
     "⛏", "⚒", "🌍", "🎮", "⚡", "★", "☕", "🌙", "☀", "🔒", "🛠", "📦",
 ];
 
@@ -21,6 +21,8 @@ pub struct InstanceDialog {
     pub show_old: bool,
     pub custom_java: String,
     pub error: Option<String>,
+    /// New instances only: guided/advanced setup, loader, starting world.
+    pub setup: Option<crate::views::instance_new::NewSetup>,
 }
 
 impl InstanceDialog {
@@ -43,6 +45,7 @@ impl InstanceDialog {
             show_old: false,
             custom_java: String::new(),
             error: None,
+            setup: Some(crate::views::instance_new::NewSetup::new()),
         }
     }
 
@@ -60,6 +63,7 @@ impl InstanceDialog {
             show_old: false,
             custom_java,
             error: None,
+            setup: None,
         }
     }
 }
@@ -84,6 +88,19 @@ enum Action {
 }
 
 pub fn show(app: &mut McApp, ui: &mut Ui) {
+    // developer aid (screenshots): MCLAUNCH_NEW_INSTANCE opens New instance once
+    static DEV_OPENED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if std::env::var_os("MCLAUNCH_NEW_INSTANCE").is_some()
+        && app.manifest.is_some()
+        && !DEV_OPENED.swap(true, std::sync::atomic::Ordering::Relaxed)
+    {
+        let mut d = InstanceDialog::new_instance(app, None);
+        if let (Some(st), Ok(m)) = (d.setup.as_mut(), std::env::var("MCLAUNCH_NEW_INSTANCE_MODE")) {
+            st.world = mclaunch_server::presets::GameMode::ALL.iter().copied().find(|g| g.label().eq_ignore_ascii_case(&m));
+            st.eula = true;
+        }
+        app.instance_dialog = Some(d);
+    }
     let pal = app.pal;
     let mut actions = Vec::new();
     ui.horizontal(|ui| {
@@ -291,7 +308,7 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
 }
 
 /// Version picker shared by the instance dialog: manifest + installed ids.
-fn version_picker(app: &McApp, ui: &mut Ui, dlg: &mut InstanceDialog) {
+pub(crate) fn version_picker(app: &McApp, ui: &mut Ui, dlg: &mut InstanceDialog) {
     let pal = app.pal;
     ui.horizontal(|ui| {
         ui.add(
@@ -378,6 +395,7 @@ pub fn dialog(app: &mut McApp, ctx: &egui::Context) {
         return;
     };
     let pal = app.pal;
+    crate::views::instance_new::poll_versions(app, &mut dlg);
     let mut open = true;
     let mut save = false;
     let mut cancel = false;
@@ -392,7 +410,16 @@ pub fn dialog(app: &mut McApp, ctx: &egui::Context) {
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .open(&mut open)
         .show(ctx, |ui| {
-            ui.set_width(560.0);
+            ui.set_width(if dlg.setup.is_some() { 660.0 } else { 560.0 });
+            if let Some(st) = dlg.setup.as_mut() {
+                if crate::views::setup::mode_switch(ui, &pal, &mut st.advanced) {
+                    dlg.error = None;
+                }
+                if !st.advanced {
+                    save = crate::views::instance_new::guided(app, ui, &mut dlg);
+                    return;
+                }
+            }
             egui::ScrollArea::vertical()
         .id_salt("instances_scroll_2").max_height(520.0).show(ui, |ui| {
                 egui::Grid::new("inst_form").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
@@ -421,16 +448,20 @@ pub fn dialog(app: &mut McApp, ctx: &egui::Context) {
                     ui.vertical(|ui| version_picker(app, ui, &mut dlg));
                     ui.end_row();
 
-                    ui.label("Loader");
-                    ui.vertical(|ui| {
-                        let loader = match dlg.cfg.loader {
-                            LoaderKind::Vanilla => "Vanilla".to_string(),
-                            l => format!("{l} {}", dlg.cfg.loader_version.as_deref().unwrap_or("")),
-                        };
-                        ui.label(loader);
-                        ui.label(widgets::dim("Install Fabric, Quilt, Forge, NeoForge or OptiFine from the Loaders tab.", &pal));
-                    });
-                    ui.end_row();
+                    if dlg.setup.is_some() {
+                        crate::views::instance_new::advanced_rows(app, ui, &mut dlg);
+                    } else {
+                        ui.label("Loader");
+                        ui.vertical(|ui| {
+                            let loader = match dlg.cfg.loader {
+                                LoaderKind::Vanilla => "Vanilla".to_string(),
+                                l => format!("{l} {}", dlg.cfg.loader_version.as_deref().unwrap_or("")),
+                            };
+                            ui.label(loader);
+                            ui.label(widgets::dim("Install Fabric, Quilt, Forge, NeoForge or OptiFine from the Loaders tab.", &pal));
+                        });
+                        ui.end_row();
+                    }
 
                     ui.label("Java");
                     ui.vertical(|ui| {
@@ -566,12 +597,24 @@ pub fn dialog(app: &mut McApp, ctx: &egui::Context) {
             Some("An instance with that name already exists".to_string())
         } else if cfg.version_id.is_empty() {
             Some("Choose a Minecraft version".to_string())
+        } else if let Some(st) = &dlg.setup {
+            let release = crate::views::setup::release_time(app, &cfg.mc_version);
+            crate::views::instance_new::world_problem(st, &release).or_else(|| {
+                (st.loader.is_some() && st.advanced && st.loader_version.is_none() && st.versions.is_none())
+                    .then(|| "Wait for the loader versions".to_string())
+            })
         } else {
             None
         };
         if let Some(e) = err {
             dlg.error = Some(e);
             app.instance_dialog = Some(dlg);
+            return;
+        }
+        // a new instance with a loader or a starting world: set up in the
+        // background
+        if let Some(st) = dlg.setup.clone().filter(|s| s.has_work()) {
+            app.create_instance_with_setup(cfg, st);
             return;
         }
         let was_on = dlg

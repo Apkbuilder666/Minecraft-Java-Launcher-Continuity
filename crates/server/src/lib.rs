@@ -2,7 +2,9 @@
 //! Folia, Spigot (BuildTools), Fabric, Forge or NeoForge; accept the EULA
 //! only when the user ticks the box; run with a live console.
 
+pub mod presets;
 pub mod properties;
+pub mod worldgen;
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -125,6 +127,8 @@ pub struct ServerConfig {
     pub java_override: Option<String>,
     pub launch: Option<LaunchSpec>,
     pub created: Option<chrono::DateTime<chrono::Utc>>,
+    /// Extra Java arguments (advanced setup), split on spaces.
+    pub jvm_args: String,
 }
 
 impl Default for ServerConfig {
@@ -138,6 +142,7 @@ impl Default for ServerConfig {
             java_override: None,
             launch: None,
             created: None,
+            jvm_args: String::new(),
         }
     }
 }
@@ -254,7 +259,7 @@ async fn download_verified(l: &Loaders, jar: &sources::ServerJar, cache: &Path) 
 }
 
 /// Download the vanilla server jar of `mc` into `dest` (cached in loaders/).
-async fn vanilla_server_jar(l: &Loaders, mc: &str, dest: &Path) -> Result<()> {
+pub(crate) async fn vanilla_server_jar(l: &Loaders, mc: &str, dest: &Path) -> Result<()> {
     let resolved = l.installer.ensure_json_chain(mc, None).await?;
     let dl = resolved
         .merged
@@ -445,6 +450,7 @@ pub fn command_args(cfg: &ServerConfig) -> Result<Vec<String>> {
         format!("-Xms{}M", (cfg.ram_mb / 2).max(512)),
         "-Dlog4j2.formatMsgNoLookups=true".to_string(),
     ];
+    args.extend(cfg.jvm_args.split_whitespace().map(str::to_string));
     match &cfg.launch {
         Some(LaunchSpec::Jar(f)) => {
             args.push("-jar".into());

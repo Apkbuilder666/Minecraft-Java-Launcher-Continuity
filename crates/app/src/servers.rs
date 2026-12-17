@@ -148,6 +148,9 @@ impl McApp {
                     JobDone::msg(format!("Server {name} {verb}")).then(move |app| {
                         app.servers_ui.selected = Some(cfg.name.clone());
                         app.refresh_servers();
+                        if app.servers_ui.start_after_install.remove(&cfg.name) {
+                            app.start_server(&cfg.name);
+                        }
                     }),
                 )
             });

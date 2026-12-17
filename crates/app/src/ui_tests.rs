@@ -596,3 +596,177 @@ fn jar_mods_add_order_and_turn_off() {
     let shared = mclaunch_loaders::read_zip_entry(&paths.version_jar("1.2.5-ModLoader"), "aaa.class").unwrap();
     assert_eq!(shared.unwrap(), b"vanilla");
 }
+
+#[test]
+fn guided_server_setup_makes_a_oneblock_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = Harness::new(dir.path(), &[]);
+    h.click("🖥  Servers", 0);
+    h.step(Vec::new());
+    let mut dlg = crate::views::server_new::NewServerDialog::new(&h.app);
+    dlg.mc = "1.21.1".into();
+    dlg.name = "Sky Friends".into();
+    h.app.servers_ui.new_dialog = Some(dlg);
+    h.step(Vec::new());
+    h.step(Vec::new());
+    assert!(h.labels().iter().any(|l| l == "What kind of server?"), "{:?}", h.labels());
+    h.click("Next ▶", 0);
+    h.step(Vec::new());
+    h.step(Vec::new());
+    assert!(h.labels().iter().any(|l| l == "Pick a game mode"));
+    h.click("OneBlock", 0);
+    h.step(Vec::new());
+    assert_eq!(h.app.servers_ui.new_dialog.as_ref().unwrap().mode, mclaunch_server::presets::GameMode::OneBlock);
+    h.click("Next ▶", 0);
+    h.step(Vec::new());
+    h.step(Vec::new());
+    assert!(h.labels().iter().any(|l| l == "Who plays?"));
+    h.click("Next ▶", 0);
+    h.step(Vec::new());
+    h.step(Vec::new());
+    assert!(h.labels().iter().any(|l| l == "Name it and start"));
+    // Create stays off until the EULA is accepted
+    h.click("✔ Create server", 0);
+    h.step(Vec::new());
+    assert!(h.app.servers_ui.new_dialog.is_some());
+    h.click("I accept the", 0);
+    h.step(Vec::new());
+    h.step(Vec::new());
+    h.click("✔ Create server", 0);
+    h.step(Vec::new());
+    assert!(h.app.servers_ui.new_dialog.is_none(), "created");
+    let server = std::fs::canonicalize(dir.path()).unwrap().join("servers/Sky Friends");
+    let props = std::fs::read_to_string(server.join("server.properties")).unwrap();
+    assert!(props.contains("level-type=minecraft:flat"), "{props}");
+    assert!(props.contains("spawn-protection=0"));
+    assert!(props.contains("generator-settings={\"layers\":[{\"block\":\"minecraft:air\""));
+    assert!(server.join("world/datapacks/mclaunch-oneblock/pack.mcmeta").is_file());
+    assert!(std::fs::read_to_string(server.join("eula.txt")).unwrap().contains("eula=true"));
+    assert!(h.app.servers.iter().any(|s| s.name == "Sky Friends" && s.kind == mclaunch_server::ServerKind::Paper));
+    assert!(h.app.servers_ui.start_after_install.contains("Sky Friends"));
+}
+
+#[test]
+fn guided_new_instance_steps() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = Harness::new(dir.path(), &[]);
+    h.click("📦  Instances", 0);
+    h.step(Vec::new());
+    let mut d = crate::views::instances::InstanceDialog::new_instance(&h.app, None);
+    d.cfg.version_id = "1.21.1".into();
+    d.cfg.mc_version = "1.21.1".into();
+    d.cfg.name = "Block Life".into();
+    h.app.instance_dialog = Some(d);
+    h.step(Vec::new());
+    h.step(Vec::new());
+    assert!(h.labels().iter().any(|l| l == "Which Minecraft?"), "{:?}", h.labels());
+    h.click("Next ▶", 0);
+    h.step(Vec::new());
+    h.step(Vec::new());
+    assert!(h.labels().iter().any(|l| l == "Start with a world?"));
+    h.click("OneBlock", 0);
+    h.step(Vec::new());
+    h.step(Vec::new());
+    // the world needs the EULA before going on
+    h.click("Next ▶", 0);
+    h.step(Vec::new());
+    assert_eq!(h.app.instance_dialog.as_ref().unwrap().setup.as_ref().unwrap().step, 1);
+    assert!(h.labels().iter().any(|l| l.contains("Accept the Minecraft EULA")), "{:?}", h.labels());
+    h.click("I accept the", 0);
+    h.step(Vec::new());
+    h.click("Next ▶", 0);
+    h.step(Vec::new());
+    h.step(Vec::new());
+    assert!(h.labels().iter().any(|l| l == "Name it"));
+    let setup = h.app.instance_dialog.as_ref().unwrap().setup.clone().unwrap();
+    assert_eq!(setup.world, Some(mclaunch_server::presets::GameMode::OneBlock));
+    assert_eq!(setup.world_name, "OneBlock world");
+    h.click("✔ Create instance", 0);
+    h.step(Vec::new());
+    assert!(h.app.instance_dialog.is_none(), "created");
+    // saved right away; the world is made in the background (offline here)
+    h.run_until(|app| app.instances.iter().any(|i| i.name == "Block Life"));
+
+    // Editing an instance has no setup (no worlds for existing instances).
+    let cfg = h.app.instances.iter().find(|i| i.name == "Block Life").unwrap().clone();
+    assert!(crate::views::instances::InstanceDialog::edit(&cfg).setup.is_none());
+}
+
+/// A new 1.21.1 instance with a OneBlock world, made for real (Mojang's
+/// server, system Java 21). `MCLAUNCH_IT_ROOT` keeps the launcher folder.
+/// `cargo test -p mclaunch -- --ignored --nocapture live_new_instance_world`
+#[test]
+#[ignore]
+fn live_new_instance_world() {
+    let keep = std::env::var_os("MCLAUNCH_IT_ROOT").map(std::path::PathBuf::from);
+    let tmp = tempfile::tempdir().unwrap();
+    let root = keep.clone().unwrap_or_else(|| tmp.path().to_path_buf());
+    std::fs::create_dir_all(&root).unwrap();
+    let mut h = Harness::with_network(&root, &[], true);
+    h.run_until(|app| !app.java_scanning && !app.java.is_empty());
+    let mut d = crate::views::instances::InstanceDialog::new_instance(&h.app, None);
+    d.cfg.version_id = "1.21.1".into();
+    d.cfg.mc_version = "1.21.1".into();
+    d.cfg.name = "OneBlock 1.21.1".into();
+    let mut st = d.setup.clone().unwrap();
+    st.world = Some(mclaunch_server::presets::GameMode::OneBlock);
+    st.world_name = "OneBlock".into();
+    st.eula = true;
+    h.app.create_instance_with_setup(d.cfg.clone(), st);
+    let world = std::fs::canonicalize(&root).unwrap().join("instances/OneBlock 1.21.1/saves/OneBlock");
+    let start = std::time::Instant::now();
+    while !world.join("level.dat").is_file() && start.elapsed().as_secs() < 600 {
+        h.step(Vec::new());
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    for _ in 0..20 {
+        h.step(Vec::new());
+    }
+    assert!(world.join("level.dat").is_file(), "no world made");
+    assert!(world.join("datapacks/mclaunch-oneblock/pack.mcmeta").is_file());
+    assert!(world.join("region").is_dir() || world.join("dimensions").is_dir() || world.join("entities").is_dir());
+    println!("made {}", world.display());
+}
+
+#[test]
+fn play_screen_join_as_character_and_cape() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    // a skin and a cape in the library
+    std::fs::create_dir_all(root.join("skins")).unwrap();
+    std::fs::create_dir_all(root.join("capes")).unwrap();
+    let skin = image::RgbaImage::from_pixel(64, 64, image::Rgba([200, 120, 60, 255]));
+    skin.save(root.join("skins/Knight.png")).unwrap();
+    let cape = image::RgbaImage::from_pixel(64, 32, image::Rgba([180, 20, 30, 255]));
+    cape.save(root.join("capes/Royal.png")).unwrap();
+    let mut h = Harness::new(&root, &["Alpha"]);
+    h.app.select_instance("Alpha");
+    for _ in 0..4 {
+        h.step(Vec::new());
+    }
+    assert!(h.labels().iter().any(|l| l == "Join as"), "{:?}", h.labels());
+    // the drop-down right of a row label
+    let open_combo = |h: &mut Harness, row: &str| {
+        let r = h.find(row)[0];
+        h.click_at(egui::pos2(r.right() + 80.0, r.center().y));
+        h.step(Vec::new());
+    };
+    // pick the character
+    open_combo(&mut h, "Character");
+    h.click("Knight  (classic)", 0);
+    h.step(Vec::new());
+    assert_eq!(h.app.config.play_skin, "Knight");
+    // pick the cape
+    open_combo(&mut h, "Cape / elytra");
+    h.click("Royal", 0);
+    h.step(Vec::new());
+    assert_eq!(h.app.config.play_cape, "Royal");
+    // saved for the next start
+    let saved = std::fs::read_to_string(root.join("config.toml")).unwrap();
+    assert!(saved.contains("play_cape = \"Royal\"") && saved.contains("play_skin = \"Knight\""), "{saved}");
+    // the characters gallery opens from the Play screen
+    h.click("🎭 Characters…", 0);
+    h.step(Vec::new());
+    h.step(Vec::new());
+    assert!(h.labels().iter().any(|l| l.contains("Characters")), "{:?}", h.labels());
+}

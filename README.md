@@ -141,6 +141,63 @@ clipboard, **🖼 Open** opens it in your picture viewer and **🗑 Delete**
 moves it to the recycle bin after asking. New screenshots appear by
 themselves while you play.
 
+## New instances: Guided or Advanced
+
+**+ New instance** has two ways to set one up:
+
+- **✨ Guided**, one question at a time:
+  1. **Which Minecraft?** The newest release is picked for you. **Mods?**
+     Vanilla, Fabric, Quilt, Forge or NeoForge (the recommended loader
+     version for that Minecraft is used).
+  2. **Start with a world?** No world, or a world made for you in one of the
+     [game modes](#game-modes) (Survival, Creative, Hardcore, OneBlock,
+     Skyblock, …), with its name.
+  3. **Name it**: name, icon, memory.
+- **🛠 Advanced**: every setting on one page: version (snapshots, Beta and
+  Alpha too), the mod loader **and its exact version**, the starting world
+  (mode, name, seed, difficulty), Java, memory, window size, JVM and game
+  arguments, shaders and notes.
+
+The loader is installed and the world made in the background after the
+instance is saved. Starting worlds are only for **new instances**: not for
+modpacks, and not for instances that already exist (use the Worlds tab for
+those).
+
+## Game modes
+
+Servers and new instances can start in a game mode:
+
+| Mode | What it does | Minecraft |
+|---|---|---|
+| Survival, Creative | the normal game, or unlimited blocks and flying | any |
+| Hardcore | survival on hard with one life | any |
+| Peaceful | survival without hostile mobs | any |
+| Superflat, Amplified, Large biomes | Minecraft's own world types | 1.1+ / 1.7.2+ / 1.3+ |
+| **OneBlock** | you stand on one block that grows back as something new each time it is broken, in phases (plains, caves, snow, ocean, Nether, End) with mobs and loot chests | 1.20+ |
+| **Skyblock** | a small island in the sky with a tree and a chest (lava, ice, saplings, seeds, …) | 1.20+ |
+| **Void** | a 3×3 stone platform in an empty world | 1.20+ |
+
+The first four set `server.properties` (game mode, difficulty, hardcore);
+the world types set `level-type`. OneBlock, Skyblock and Void make an empty
+(air) world and add a small data pack, `datapacks/mclaunch-<mode>/`, that
+builds the start once the spawn chunk is loaded (it force-loads it) and keeps
+new players at the spawn point. One pack works from Minecraft 1.20 to the
+newest versions: its `pack.mcmeta` has every format field, its functions
+are in both the old and the new folder layout, and the spawn radius game
+rule is written by its name in that version (`spawnRadius`, or
+`respawn_radius` from 1.21.11). Spawn protection is off for these modes, so
+the block at spawn can be broken.
+
+For a **new instance**, the world is made by running Minecraft's own server
+of that version once in the background (this needs the Minecraft EULA,
+which the setup asks you to accept). The server stops when the world is
+ready, and the world is copied into the instance's `saves/`; the scratch
+folder is deleted. It plays in singleplayer like any other world.
+
+Tested on real Minecraft 1.20.1, 1.21.11 and 26.4.1 (vanilla) and Paper
+1.21.1: OneBlock's block grows back after it is broken, Skyblock's island
+and chest and Void's platform are there, and no function fails to load.
+
 ## Instances: share, import and stats
 
 - **☰ → Export / share…** on an instance card offers two formats:
@@ -572,8 +629,11 @@ named after its file.
 
 ### Playing with your skin
 
-Pick a skin under **Skin** on the Play screen (or **Play with this skin** in
-the editor). Offline accounts have no skin server, so the game gives the
+Pick who you join as on the Play screen's **Join as** card: the
+**character** (one of your skins, or **🎭 Characters…** for the 140
+ready-made ones) and the **cape** (worn on your elytra, see Capes), with a
+3D preview of the character walking in it. **Play with this skin** in the
+editor does the same. Offline accounts have no skin server, so the game gives the
 player one of its default skins. Before launch, mclaunch adds a small
 resource pack, `resourcepacks/mclaunch-skin-<hash>.zip`, that replaces the
 default skins with yours, and switches it on in `options.txt` (on top of
@@ -613,8 +673,24 @@ releases page instead. Offline mode never checks.
   on your network (UDP multicast 224.0.2.60:4445) and joins them with the
   selected instance. Manual `host:port` join is there too.
 - The **Servers** tab creates local servers (Vanilla, Paper, Purpur, Folia,
-  Spigot via BuildTools, Fabric, Forge, NeoForge). It has Start/Stop, a RAM
-  setting and five tabs. You accept the EULA yourself with a checkbox.
+  Spigot via BuildTools, Fabric, Forge, NeoForge). **+ New server** has two
+  ways to set one up:
+  - **✨ Guided**, in four steps: the server software (each explained;
+    Paper is recommended) and Minecraft version, a
+    [game mode](#game-modes) (OneBlock, Skyblock, Hardcore, Superflat, …),
+    who plays (player count, PvP, whitelist, difficulty, the message in the
+    server list), then the name, memory and the EULA. **Start the server
+    when it's installed** starts it right after.
+  - **🛠 Advanced**: every setting on one page: software and loader
+    version, memory, extra Java arguments, port and address, game mode,
+    world folder, seed, world type and generator settings, structures,
+    Nether, spawn protection, world border, player game mode, difficulty,
+    hardcore, PvP, flight, command blocks, monsters, view and simulation
+    distance, max players, whitelist, online mode, MOTD, operator level and
+    idle kick.
+
+  Each server has Start/Stop, a RAM setting and five tabs. You accept the
+  EULA yourself with a checkbox.
   - **Console:** the live log, a command line and quick buttons (who's on,
     day, clear weather, save world).
   - **Players:** who is online (from the log and the `list` command) with
@@ -720,6 +796,8 @@ cargo test -p mclaunch-loaders -- --ignored live_search_each_kind   # Browse: se
 cargo test -p mclaunch-loaders --lib -- --ignored live_modrinth_details   # Browse: project details
 MCLAUNCH_IT_ROOT=/path/to/root cargo test -p mclaunch -- --ignored apply_with_real_jars   # skin pack vs real jars
 cargo test -p mclaunch-loaders --test mldeps_it -- --ignored   # ModLoader dependency finder on real mods (The Aether, …)
+MCLAUNCH_IT_JAVA25=/path/to/java25 cargo test -p mclaunch-server --test gamemodes_it -- --ignored --nocapture --test-threads=1   # game modes on real Minecraft 1.20.1–26.x and Paper
+cargo test -p mclaunch -- --ignored --nocapture live_new_instance_world   # a new instance with a OneBlock world
 MCLAUNCH_IT_MODLOADER_DIR=/path/with/ModLoader-zips cargo test -p mclaunch-loaders --test jarmods_it -- --ignored --nocapture   # jar mods merged on real Minecraft, then Verify
 cargo test -p mclaunch -- --ignored --nocapture live_server_performance   # real Paper server: TPS, memory, players
 MCLAUNCH_IT_ROOT=/path/to/root MCLAUNCH_IT_MODLOADER="/path/ModLoader 1.5.2.zip" cargo test -p mclaunch-loaders -- --ignored live_install_real_modloader
@@ -754,6 +832,8 @@ MCLAUNCH_IT_ROOT=/path/to/root MCLAUNCH_IT_MODLOADER="/path/ModLoader 1.5.2.zip"
 | `MCLAUNCH_GAME_OPTIONS` | `video`, `controls` or `packs`: open Game options for the selected instance (screenshots) |
 | `MCLAUNCH_POSE` | `walk`, `run`, `wave` or `sit`: start the skin editor in that pose (screenshots) |
 | `MCLAUNCH_START_SERVER` | Name of a server to install (if needed) and start at startup (testing) |
+| `MCLAUNCH_NEW_SERVER` | `guided` or `advanced`: open New server (with `MCLAUNCH_NEW_SERVER_STEP`, `MCLAUNCH_NEW_SERVER_MODE`; screenshots) |
+| `MCLAUNCH_NEW_INSTANCE` | `guided` or `advanced`: open New instance (with `MCLAUNCH_NEW_INSTANCE_STEP`, `MCLAUNCH_NEW_INSTANCE_MODE`; screenshots) |
 | `MCLAUNCH_MLDEPS_SCAN` | `1`: run the ModLoader dependency finder when the Mods tab opens (screenshots) |
 
 ## Architecture

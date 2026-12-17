@@ -4,9 +4,7 @@
 use std::collections::HashSet;
 
 use eframe::egui::{self, Align, Layout, RichText, Ui};
-use mclaunch_core::manifest::VersionType;
-use mclaunch_loaders::{LoaderVersion, Loaders};
-use mclaunch_server::{ServerConfig, ServerKind, ServerProperties};
+use mclaunch_server::{ServerConfig, ServerProperties};
 
 use crate::app::{McApp, ToastKind};
 use crate::views::settings::open_path;
@@ -22,21 +20,14 @@ pub enum ServerTab {
     Properties,
 }
 
-pub struct NewServerDialog {
-    pub name: String,
-    pub kind: ServerKind,
-    pub mc: String,
-    pub ram_mb: u32,
-    pub versions_for: Option<(ServerKind, String)>,
-    pub versions: Option<Result<Vec<LoaderVersion>, String>>,
-    pub loader_version: Option<String>,
-    pub error: Option<String>,
-}
-
 pub struct ServersUi {
     pub selected: Option<String>,
     pub installing: HashSet<String>,
-    pub new_dialog: Option<NewServerDialog>,
+    pub new_dialog: Option<crate::views::server_new::NewServerDialog>,
+    /// Servers to start as soon as their install finishes.
+    pub start_after_install: HashSet<String>,
+    /// Developer aid (screenshots): open the New server window at startup.
+    dev_new: bool,
     pub delete: Option<(String, String)>,
     pub console_input: String,
     pub tab: ServerTab,
@@ -61,6 +52,8 @@ impl Default for ServersUi {
             selected: None,
             installing: HashSet::new(),
             new_dialog: None,
+            dev_new: std::env::var_os("MCLAUNCH_NEW_SERVER").is_some(),
+            start_after_install: HashSet::new(),
             delete: None,
             console_input: String::new(),
             tab,
@@ -258,28 +251,17 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
         });
     });
 
-    new_server_dialog(app, ui.ctx());
+    if app.servers_ui.dev_new && app.manifest.is_some() {
+        app.servers_ui.dev_new = false;
+        app.servers_ui.new_dialog = Some(crate::views::server_new::NewServerDialog::new(app));
+    }
+    crate::views::server_new::window(app, ui.ctx());
     delete_dialog(app, ui.ctx());
 
     for a in actions {
         match a {
             Action::New => {
-                let mc = app
-                    .manifest
-                    .as_ref()
-                    .map(|m| m.latest.release.clone())
-                    .unwrap_or_default();
-                let name = unique_server_name(app, "My Server");
-                app.servers_ui.new_dialog = Some(NewServerDialog {
-                    name,
-                    kind: ServerKind::Paper,
-                    mc,
-                    ram_mb: 2048,
-                    versions_for: None,
-                    versions: None,
-                    loader_version: None,
-                    error: None,
-                });
+                app.servers_ui.new_dialog = Some(crate::views::server_new::NewServerDialog::new(app));
             }
             Action::Select(n) => app.servers_ui.selected = Some(n),
             Action::Start(n) => app.start_server(&n),
@@ -327,16 +309,6 @@ pub fn show(app: &mut McApp, ui: &mut Ui) {
     }
 }
 
-fn unique_server_name(app: &McApp, base: &str) -> String {
-    let paths = &app.services().paths;
-    if !paths.server_dir(base).exists() {
-        return base.to_string();
-    }
-    (2..)
-        .map(|n| format!("{base} {n}"))
-        .find(|n| !paths.server_dir(n).exists())
-        .unwrap_or_else(|| base.to_string())
-}
 
 fn console(
     app: &mut McApp,
@@ -467,7 +439,7 @@ fn properties_form(app: &mut McApp, ui: &mut Ui, cfg: &ServerConfig, actions: &m
         });
 }
 
-fn text_prop(ui: &mut Ui, p: &mut ServerProperties, key: &str, label: &str) {
+pub(crate) fn text_prop(ui: &mut Ui, p: &mut ServerProperties, key: &str, label: &str) {
     ui.label(label);
     let mut v = p.get(key).unwrap_or("").to_string();
     if ui
@@ -479,7 +451,7 @@ fn text_prop(ui: &mut Ui, p: &mut ServerProperties, key: &str, label: &str) {
     ui.end_row();
 }
 
-fn num_prop(ui: &mut Ui, p: &mut ServerProperties, key: &str, label: &str, min: i64, max: i64) {
+pub(crate) fn num_prop(ui: &mut Ui, p: &mut ServerProperties, key: &str, label: &str, min: i64, max: i64) {
     ui.label(label);
     let mut v: i64 = p
         .get(key)
@@ -494,7 +466,7 @@ fn num_prop(ui: &mut Ui, p: &mut ServerProperties, key: &str, label: &str, min: 
     ui.end_row();
 }
 
-fn bool_prop(ui: &mut Ui, p: &mut ServerProperties, key: &str, label: &str) {
+pub(crate) fn bool_prop(ui: &mut Ui, p: &mut ServerProperties, key: &str, label: &str) {
     ui.label(label);
     let mut v = p.get(key).map(|s| s.trim() == "true").unwrap_or(false);
     if ui.checkbox(&mut v, "").changed() {
@@ -503,7 +475,7 @@ fn bool_prop(ui: &mut Ui, p: &mut ServerProperties, key: &str, label: &str) {
     ui.end_row();
 }
 
-fn choice_prop(ui: &mut Ui, p: &mut ServerProperties, key: &str, label: &str, options: &[&str]) {
+pub(crate) fn choice_prop(ui: &mut Ui, p: &mut ServerProperties, key: &str, label: &str, options: &[&str]) {
     ui.label(label);
     let current = p.get(key).unwrap_or(options[0]).trim().to_string();
     egui::ComboBox::from_id_salt(key)
@@ -516,173 +488,6 @@ fn choice_prop(ui: &mut Ui, p: &mut ServerProperties, key: &str, label: &str, op
             }
         });
     ui.end_row();
-}
-
-fn new_server_dialog(app: &mut McApp, ctx: &egui::Context) {
-    let Some(mut dlg) = app.servers_ui.new_dialog.take() else {
-        return;
-    };
-    let pal = app.pal;
-    // Fetch loader versions when needed.
-    if dlg.kind.needs_loader_version()
-        && dlg.versions_for.as_ref() != Some(&(dlg.kind, dlg.mc.clone()))
-        && !dlg.mc.is_empty()
-    {
-        dlg.versions_for = Some((dlg.kind, dlg.mc.clone()));
-        dlg.versions = None;
-        dlg.loader_version = None;
-        if let Some(software) = dlg.kind.software() {
-            let loaders = Loaders::new(app.services().installer());
-            let (kind, mc) = (dlg.kind, dlg.mc.clone());
-            let b = app.backend.clone();
-            app.backend.spawn(async move {
-                let res = loaders
-                    .versions(software, &mc)
-                    .await
-                    .map(|(v, _)| v)
-                    .map_err(|e| e.to_string());
-                b.apply(move |app| {
-                    if let Some(d) = &mut app.servers_ui.new_dialog {
-                        if d.versions_for == Some((kind, mc)) {
-                            if let Ok(v) = &res {
-                                d.loader_version = v
-                                    .iter()
-                                    .find(|x| x.recommended)
-                                    .or_else(|| v.iter().find(|x| x.stable))
-                                    .or(v.first())
-                                    .map(|x| x.version.clone());
-                            }
-                            d.versions = Some(res);
-                        }
-                    }
-                });
-            });
-        }
-    }
-    let mut open = true;
-    let mut create = false;
-    egui::Window::new("New server")
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .open(&mut open)
-        .show(ctx, |ui| {
-            ui.set_width(460.0);
-            egui::Grid::new("new_server").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
-                ui.label("Name");
-                ui.add(egui::TextEdit::singleline(&mut dlg.name).desired_width(260.0));
-                ui.end_row();
-                ui.label("Software");
-                egui::ComboBox::from_id_salt("server_kind")
-                    .selected_text(dlg.kind.label())
-                    .show_ui(ui, |ui| {
-                        for k in ServerKind::ALL {
-                            ui.selectable_value(&mut dlg.kind, k, k.label());
-                        }
-                    });
-                ui.end_row();
-                ui.label("Minecraft version");
-                egui::ComboBox::from_id_salt("server_mc")
-                    .selected_text(&dlg.mc)
-                    .height(300.0)
-                    .show_ui(ui, |ui| {
-                        if let Some(m) = &app.manifest {
-                            for e in m.versions.iter().filter(|e| e.kind == VersionType::Release) {
-                                ui.selectable_value(&mut dlg.mc, e.id.clone(), &e.id);
-                            }
-                        }
-                    });
-                ui.end_row();
-                if dlg.kind.needs_loader_version() {
-                    ui.label(format!("{} version", dlg.kind.label()));
-                    match &dlg.versions {
-                        None => {
-                            ui.spinner();
-                        }
-                        Some(Err(e)) => {
-                            ui.label(RichText::new(e).color(pal.danger));
-                        }
-                        Some(Ok(v)) if v.is_empty() => {
-                            ui.label(RichText::new(format!("No {} for {}", dlg.kind.label(), dlg.mc)).color(pal.warn));
-                        }
-                        Some(Ok(v)) => {
-                            let mc = dlg.mc.clone();
-                            let shown = |s: &str| s.strip_prefix(&format!("{mc}-")).unwrap_or(s).to_string();
-                            let current = dlg.loader_version.clone().unwrap_or_default();
-                            egui::ComboBox::from_id_salt("server_loader")
-                                .selected_text(shown(&current))
-                                .height(300.0)
-                                .show_ui(ui, |ui| {
-                                    for x in v {
-                                        let label = if x.recommended { format!("{} ★", shown(&x.version)) } else { shown(&x.version) };
-                                        if ui.selectable_label(current == x.version, label).clicked() {
-                                            dlg.loader_version = Some(x.version.clone());
-                                        }
-                                    }
-                                });
-                        }
-                    }
-                    ui.end_row();
-                }
-                ui.label("RAM");
-                ui.add(egui::Slider::new(&mut dlg.ram_mb, 512..=16384).step_by(256.0).suffix(" MB"));
-                ui.end_row();
-            });
-            ui.add_space(6.0);
-            ui.label(widgets::dim(
-                "Local servers start with online-mode=false so offline profiles can join. You'll accept the EULA yourself before the first start.",
-                &pal,
-            ));
-            if dlg.kind == ServerKind::Spigot {
-                ui.label(widgets::dim("Spigot is built from source with BuildTools (needs git on Linux/macOS; takes a few minutes).", &pal));
-            }
-            if let Some(e) = &dlg.error {
-                ui.label(RichText::new(e).color(pal.danger));
-            }
-            ui.add_space(6.0);
-            if widgets::accent_button(ui, &pal, "Create server").clicked() {
-                create = true;
-            }
-        });
-    if create {
-        let err = if let Err(e) = mclaunch_core::instance::validate_name(&dlg.name) {
-            Some(e)
-        } else if app.services().paths.server_dir(&dlg.name).exists() {
-            Some("A server with that name already exists".into())
-        } else if dlg.mc.is_empty() {
-            Some("Choose a Minecraft version".into())
-        } else if dlg.kind.needs_loader_version() && dlg.loader_version.is_none() {
-            Some("Choose a loader version".into())
-        } else {
-            None
-        };
-        if let Some(e) = err {
-            dlg.error = Some(e);
-            app.servers_ui.new_dialog = Some(dlg);
-            return;
-        }
-        let cfg = ServerConfig {
-            name: dlg.name.clone(),
-            kind: dlg.kind,
-            mc_version: dlg.mc.clone(),
-            loader_version: dlg.loader_version.clone(),
-            ram_mb: dlg.ram_mb,
-            ..Default::default()
-        };
-        let svc = app.services().clone();
-        if let Err(e) = cfg.save(&svc.paths, &svc.safe) {
-            dlg.error = Some(e.to_string());
-            app.servers_ui.new_dialog = Some(dlg);
-            return;
-        }
-        app.servers.push(cfg.clone());
-        app.servers_ui.selected = Some(cfg.name.clone());
-        app.install_server(cfg, true);
-        return;
-    }
-    if open {
-        app.servers_ui.new_dialog = Some(dlg);
-    }
 }
 
 fn delete_dialog(app: &mut McApp, ctx: &egui::Context) {

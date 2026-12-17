@@ -14,7 +14,7 @@ pub struct CapeState {
     pub(super) loaded: bool,
     pub library: Vec<CapeEntry>,
     pub editing: Option<Editing>,
-    pub(super) model: Arc<Model>,
+    pub(crate) model: Arc<Model>,
     pub(super) elytra_model: Arc<Model>,
     /// Show (and paint) the elytra instead of the cape.
     pub(super) elytra: bool,
