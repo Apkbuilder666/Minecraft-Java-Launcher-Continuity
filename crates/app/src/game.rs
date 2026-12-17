@@ -284,10 +284,34 @@ impl McApp {
                         "Checking files for {}",
                         inst.version_id
                     )));
-                    let report = svc
+                    let mut report = svc
                         .installer()
                         .ensure_ready(&inst.version_id, &j.progress)
                         .await?;
+                    // Jar mods (ModLoader instances): the game jar with them
+                    // merged in, rebuilt only when something changed. If it
+                    // can't be built, nothing is launched.
+                    let mut launch_id = inst.version_id.clone();
+                    if inst.loader == mclaunch_core::LoaderKind::ModLoader {
+                        (j.progress)(Progress::stage("Building the game jar with jar mods"));
+                        let (paths, safe, n, base) =
+                            (svc.paths.clone(), svc.safe.clone(), inst.name.clone(), inst.version_id.clone());
+                        let built = tokio::task::spawn_blocking(move || {
+                            mclaunch_loaders::jarmods::build(&paths, &safe, &n, &base)
+                        })
+                        .await?
+                        .map_err(|e| anyhow::anyhow!("Jar mods: {e}. Nothing was launched."))?;
+                        if let Some(b) = built {
+                            let line = if b.rebuilt {
+                                format!("Jar mods: built the game jar with {}", b.merged.join(", "))
+                            } else {
+                                format!("Jar mods: {} (unchanged, using the jar built before)", b.merged.join(", "))
+                            };
+                            j.backend.apply(move |app| app.push_log(LogLine::launcher(line)));
+                            report = svc.installer().ensure_ready(&b.version_id, &j.progress).await?;
+                            launch_id = b.version_id;
+                        }
+                    }
                     if auto_java {
                         let (paths, id) = (svc.paths.clone(), inst.version_id.clone());
                         let required = tokio::task::spawn_blocking(move || {
@@ -357,7 +381,7 @@ impl McApp {
                     (j.progress)(Progress::stage("Preparing launch"));
                     let (paths, safe, inst2) = (svc.paths.clone(), svc.safe.clone(), inst.clone());
                     let (plan, note) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
-                        let resolved = load_resolved(&paths, &inst2.version_id)?;
+                        let resolved = load_resolved(&paths, &launch_id)?;
                         let (java, note) =
                             mclaunch_launch::choose_java(&runtimes, &inst2, &resolved.merged)?;
                         let plan = mclaunch_launch::prepare(

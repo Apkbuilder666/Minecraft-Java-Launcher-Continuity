@@ -7,6 +7,7 @@
 pub mod content;
 pub mod details;
 pub mod forge;
+pub mod jarmods;
 pub mod meta;
 pub mod modcheck;
 pub mod modloader;

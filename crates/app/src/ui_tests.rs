@@ -515,3 +515,84 @@ fn modloader_dependency_finder_card() {
     assert!(labels.iter().any(|l| l == "Modrinth ↗"), "ModLoaderMP is on Modrinth");
     assert_eq!(labels.iter().filter(|l| *l == "MCArchive ↗").count(), 2);
 }
+
+fn zip_file(path: &Path, entries: &[(&str, &[u8])]) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut z = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    for (n, b) in entries {
+        z.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut z, b).unwrap();
+    }
+    z.finish().unwrap();
+}
+
+#[test]
+fn jar_mods_add_order_and_turn_off() {
+    use mclaunch_loaders::jarmods;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = Harness::new(dir.path(), &["Old"]);
+    h.app.instances[0].loader = mclaunch_core::LoaderKind::ModLoader;
+    h.app.instances[0].version_id = "1.2.5-ModLoader".into();
+    h.app.instances[0].mc_version = "1.2.5".into();
+    let paths = mclaunch_core::LauncherPaths::new(std::fs::canonicalize(dir.path()).unwrap());
+    // the installed ModLoader version (vanilla + ModLoader)
+    zip_file(&paths.version_jar("1.2.5-ModLoader"), &[("ModLoader.class", b"ml"), ("aaa.class", b"vanilla")]);
+    std::fs::write(
+        paths.version_json("1.2.5-ModLoader"),
+        r#"{"id":"1.2.5-ModLoader","inheritsFrom":"1.2.5","downloads":{"client":{"sha1":"x","size":1,"url":""}}}"#,
+    )
+    .unwrap();
+    let inst = paths.instance_dir("Old");
+    // a jar mod left in mods/ (obfuscated game classes inside)
+    zip_file(&inst.join("mods/ModLoaderMP.zip"), &[("BaseModMp.class", b"1"), ("dw.class", b"1")]);
+
+    h.click("🔌  Mods", 0);
+    h.run_until(|app| app.mods_ui.jarmods.report.is_some() && !app.mods_ui.jarmods.loading);
+    h.step(Vec::new());
+    let labels = h.labels();
+    assert!(labels.iter().any(|l| l == "Jar mods"), "{labels:?}");
+    assert!(labels.iter().any(|l| l == "No jar mods yet."));
+    assert!(labels.iter().any(|l| l == "➡ Move to Jar mods"), "jar mod in mods/ is offered a move");
+
+    // Add two jar mods (as the file picker or a drop would).
+    let src = dir.path().join("downloads");
+    zip_file(&src.join("A.zip"), &[("aaa.class", b"A")]);
+    zip_file(&src.join("B.zip"), &[("B/Jar/aaa.class", b"B"), ("B/Jar/bbb.class", b"B")]);
+    h.app.import_jar_mods("Old", vec![src.join("A.zip"), src.join("B.zip")]);
+    h.run_until(|app| {
+        app.mods_ui.jarmods.report.as_ref().is_some_and(|r| r.mods.len() == 2)
+            && matches!(app.mods_ui.jarmods.build, crate::views::jarmods::BuildState::Built { .. })
+    });
+    h.step(Vec::new());
+    let built = jarmods::version_id("1.2.5-ModLoader", "Old");
+    let jar = paths.version_jar(&built);
+    let read = |name: &str| mclaunch_loaders::read_zip_entry(&jar, name).unwrap();
+    assert_eq!(read("aaa.class").unwrap(), b"B", "B is last: it wins");
+    assert!(h.labels().iter().any(|l| l.starts_with("A.zip and B.zip both replace 1 class")), "{:?}", h.labels());
+
+    // ⬆ on B (the second row): B first, A wins.
+    h.click("⬆", 1);
+    h.run_until(|app| {
+        app.mods_ui.jarmods.report.as_ref().is_some_and(|r| r.mods[0].name == "B.zip")
+            && matches!(app.mods_ui.jarmods.build, crate::views::jarmods::BuildState::Built { .. })
+    });
+    let order: Vec<String> = jarmods::list(&inst).into_iter().map(|m| m.name).collect();
+    assert_eq!(order, ["B.zip", "A.zip"]);
+    assert_eq!(read("aaa.class").unwrap(), b"A");
+
+    // Turn A off (the switch under its row): only B is merged.
+    h.step(Vec::new());
+    let row = h.find("A.zip")[0];
+    let switch = *h.checkboxes.iter().find(|r| r.top() > row.top()).expect("A's switch");
+    h.click_at(switch.center());
+    h.run_until(|app| {
+        app.mods_ui.jarmods.report.as_ref().is_some_and(|r| r.mods.iter().any(|m| m.name == "A.zip" && !m.enabled))
+            && matches!(app.mods_ui.jarmods.build, crate::views::jarmods::BuildState::Built { .. })
+    });
+    assert!(inst.join("jarmods/A.zip.disabled").is_file());
+    assert_eq!(read("aaa.class").unwrap(), b"B");
+    assert_eq!(read("ModLoader.class").unwrap(), b"ml", "ModLoader underneath");
+    // the shared ModLoader jar is untouched
+    let shared = mclaunch_loaders::read_zip_entry(&paths.version_jar("1.2.5-ModLoader"), "aaa.class").unwrap();
+    assert_eq!(shared.unwrap(), b"vanilla");
+}

@@ -962,6 +962,9 @@ impl McApp {
         } else if views::skins::all_png(&dropped) {
             self.screen = Screen::Skins;
             self.import_skin_files(dropped);
+        } else if let Some(n) = self.jarmods_drop_target(ctx, &dropped) {
+            // Dropped on the Jar mods section of a ModLoader instance.
+            self.import_jar_mods(&n, dropped);
         } else if all_jars && self.screen == Screen::Mods && self.mods_ui.target.is_some() {
             // On the Mods screen jars go to the shown target (maybe global).
             self.import_mod_jars(dropped);

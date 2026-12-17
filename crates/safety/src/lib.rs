@@ -28,6 +28,7 @@ pub const SERVERS_DIR: &str = "servers";
 pub const PROTECTED_DIRS: &[&str] = &[
     "saves",
     "mods",
+    "jarmods",
     "shaderpacks",
     "resourcepacks",
     "texturepacks",

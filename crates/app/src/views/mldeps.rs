@@ -35,11 +35,11 @@ impl McApp {
         self.mods_ui.mldeps.scanning = true;
         self.mods_ui.mldeps.open = true;
         let key = self.config.curseforge_key();
-        let mods_dir = self.services().paths.instance_dir(&instance).join("mods");
+        let instance_dir = self.services().paths.instance_dir(&instance);
         self.backend.job("Finding ModLoader dependencies", move |j| async move {
             let loaders = Loaders::new(j.services.installer());
-            let fp = crate::views::mods::folder_fingerprint(&mods_dir);
-            let res = mldeps::scan_folder(&loaders, key.as_deref(), &mods_dir).await;
+            let fp = folders_fingerprint(&instance_dir);
+            let res = mldeps::scan_instance(&loaders, key.as_deref(), &instance_dir).await;
             j.backend.apply(|app| app.mods_ui.mldeps.scanning = false);
             let found = res?;
             let missing: usize = found
@@ -55,15 +55,26 @@ impl McApp {
     }
 }
 
+/// `mods/` and `jarmods/` together: a change in either makes a scan stale.
+fn folders_fingerprint(instance_dir: &std::path::Path) -> u64 {
+    let a = crate::views::mods::folder_fingerprint(&instance_dir.join("mods"));
+    let b = crate::views::mods::folder_fingerprint(&mclaunch_loaders::jarmods::dir(instance_dir));
+    a.rotate_left(1) ^ b
+}
+
 pub enum Act {
     Scan,
     Url(String),
+    /// Move a file from `mods/` to the jar mods list.
+    MoveToJarMods(String),
+    /// Pick files to add to the jar mods list.
+    AddJarMods,
 }
 
 /// The card. `instance` is a ModLoader instance.
 pub fn card(app: &mut McApp, ui: &mut Ui, instance: &str, acts: &mut Vec<Act>) {
     let pal = app.pal;
-    let now_fp = crate::views::mods::folder_fingerprint(&app.services().paths.instance_dir(instance).join("mods"));
+    let now_fp = folders_fingerprint(&app.services().paths.instance_dir(instance));
     let st = &mut app.mods_ui.mldeps;
     if st.auto {
         st.auto = false;
@@ -125,7 +136,7 @@ pub fn card(app: &mut McApp, ui: &mut Ui, instance: &str, acts: &mut Vec<Act>) {
                 ui.label(RichText::new(format!("Missing: {}", missing.join(", "))).color(pal.danger).strong());
             }
             if stale {
-                widgets::badge(ui, "mods/ changed — scan again", pal.warn);
+                widgets::badge(ui, "mods changed — scan again", pal.warn);
             }
         });
         if !st.open {
@@ -159,18 +170,24 @@ fn finding(ui: &mut Ui, pal: &crate::theme::Palette, f: &Finding, acts: &mut Vec
                 acts.push(Act::Url(i.url.clone()));
             }
         }
-        if f.jar_mod {
+        if f.in_jarmods {
+            widgets::badge(ui, "in jar mods", pal.accent)
+                .on_hover_text("Merged into the game jar before launch (Jar mods list below)");
+        } else if f.jar_mod {
             widgets::badge(ui, "jar mod", pal.warn).on_hover_text(
-                "It replaces Minecraft's own classes, so ModLoader can't load it from mods/. It has to be merged into the game jar (mclaunch can't do that yet).",
+                "It replaces Minecraft's own classes, so ModLoader can't load it from mods/: it belongs in the Jar mods list, which merges it into the game jar.",
             );
         }
         ui.label(widgets::mono(&f.file).color(pal.dim));
+        if f.jar_mod && !f.in_jarmods && ui.small_button("➡ Move to Jar mods").clicked() {
+            acts.push(Act::MoveToJarMods(f.file.clone()));
+        }
     });
     if f.unreadable {
         ui.label(widgets::dim("Couldn't read this file (not a zip or jar?)", pal));
         return;
     }
-    if let Some(w) = f.wrapper.as_ref().filter(|_| !f.jar_mod) {
+    if let Some(w) = f.wrapper.as_ref().filter(|_| !f.jar_mod && !f.in_jarmods) {
         ui.label(
             RichText::new(format!(
                 "⚠ Its classes are inside the \"{w}\" folder: ModLoader only reads classes at the top of the file. Put that folder's contents into a new zip in mods/."
@@ -188,6 +205,7 @@ fn finding(ui: &mut Ui, pal: &crate::theme::Palette, f: &Finding, acts: &mut Vec
                 Status::Missing => ("✖", pal.danger, "missing".to_string()),
                 Status::Bundled => ("✔", pal.accent, "comes with this mod".to_string()),
                 Status::InFolder(file) => ("✔", pal.accent, format!("in {file}")),
+                Status::InJarMods(file) => ("✔", pal.accent, format!("in jar mods ({file})")),
             };
             ui.label(RichText::new(icon).color(color).strong());
             ui.label(RichText::new(n.library.name).strong());
@@ -206,6 +224,13 @@ fn finding(ui: &mut Ui, pal: &crate::theme::Palette, f: &Finding, acts: &mut Vec
                 let url = n.library.mcarchive_url();
                 if ui.small_button("MCArchive ↗").on_hover_text(&url).clicked() {
                     acts.push(Act::Url(url));
+                }
+                if ui
+                    .small_button("Add to jar mods…")
+                    .on_hover_text("Pick the downloaded zip or jar: it is added to the Jar mods list and merged into the game jar")
+                    .clicked()
+                {
+                    acts.push(Act::AddJarMods);
                 }
             }
         });

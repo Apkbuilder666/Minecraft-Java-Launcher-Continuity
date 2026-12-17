@@ -158,6 +158,9 @@ pub struct Contents {
     /// It also targets newer loaders (fabric.mod.json, plugin.yml): loader
     /// classes it uses are then optional.
     pub multi_loader: bool,
+    /// It is in the instance's jar mods list (merged into the game jar),
+    /// not `mods/`.
+    pub in_jarmods: bool,
 }
 
 /// Class names a class file uses (from its constant pool).
@@ -234,15 +237,24 @@ pub fn read_archive(bytes: &[u8]) -> Option<Contents> {
     let class_names: Vec<&String> = names.iter().filter(|n| n.ends_with(".class")).collect();
     // Where the classes start: the folder of the mod_ class, else the
     // shallowest class.
-    let base = class_names
-        .iter()
-        .filter(|n| n.rsplit('/').next().is_some_and(|f| f.starts_with("mod_")))
-        .chain(class_names.iter())
-        .map(|n| n.rsplit_once('/').map(|(d, _)| format!("{d}/")).unwrap_or_default())
-        .min_by_key(|d| d.matches('/').count())
-        .unwrap_or_default();
+    // A folder named as the game jar's contents (`Aether/Jar/`,
+    // `MINECRAFT-JAR/`) is where the classes start, as the jar mod builder
+    // sees it.
+    let (named_root, named) = crate::jarmods::jar_root(&names);
+    let base = if named {
+        named_root
+    } else {
+        class_names
+            .iter()
+            .filter(|n| n.rsplit('/').next().is_some_and(|f| f.starts_with("mod_")))
+            .chain(class_names.iter())
+            .map(|n| n.rsplit_once('/').map(|(d, _)| format!("{d}/")).unwrap_or_default())
+            .min_by_key(|d| d.matches('/').count())
+            .unwrap_or_default()
+    };
     let mut c = Contents {
         wrapper: (!base.is_empty() && !base.contains("net/") && !base.contains("com/")).then(|| base.clone()),
+        jar_mod: named,
         ..Default::default()
     };
     for n in &names {
@@ -340,6 +352,9 @@ pub enum Status {
     Bundled,
     /// Another file in the folder has it.
     InFolder(String),
+    /// A jar mod in the instance's jar mods list has it (maybe bundled
+    /// inside, like the Aether's ModLoaderMP).
+    InJarMods(String),
     Missing,
 }
 
@@ -373,6 +388,8 @@ pub struct Finding {
     /// other dependencies).
     pub unknown: Vec<String>,
     pub unreadable: bool,
+    /// The file is in the jar mods list (`file` is then `jarmods/<name>`).
+    pub in_jarmods: bool,
 }
 
 /// Work out each file's needs. `files` are `(file name, contents)`.
@@ -392,6 +409,7 @@ pub fn analyze(files: &[(String, Option<Contents>)]) -> Vec<Finding> {
                     nested: Vec::new(),
                     unknown: Vec::new(),
                     unreadable: true,
+                    in_jarmods: file.starts_with("jarmods/"),
                 };
             };
             let mut needs: BTreeMap<&str, Need> = BTreeMap::new();
@@ -427,14 +445,21 @@ pub fn analyze(files: &[(String, Option<Contents>)]) -> Vec<Finding> {
             for n in &mut needs {
                 n.status = if provides(n.library, c) {
                     Status::Bundled
+                } else if let Some((other, _)) = files.iter().find(|(f, oc)| {
+                    f != file && oc.as_ref().is_some_and(|oc| oc.in_jarmods && provides(n.library, oc))
+                }) {
+                    // In the jar mods list: merged into the game jar, from
+                    // inside its wrapper folder too (the Aether's bundled
+                    // ModLoaderMP counts).
+                    Status::InJarMods(other.trim_start_matches("jarmods/").to_string())
                 } else if let Some((other, _)) = files
                     .iter()
                     // Classes inside a wrapper folder (a download with the
-                    // mod in Jar/ or MINECRAFT-JAR/) aren't the library
-                    // installed, so those files don't count as providers.
-                    // Jar mods do: most of these libraries are jar mods.
+                    // mod in Jar/ or MINECRAFT-JAR/) in mods/ aren't the
+                    // library installed, so those files don't count as
+                    // providers. Jar mods do: most of these libraries are.
                     .find(|(f, oc)| {
-                        f != file && oc.as_ref().is_some_and(|oc| oc.wrapper.is_none() && provides(n.library, oc))
+                        f != file && oc.as_ref().is_some_and(|oc| !oc.in_jarmods && oc.wrapper.is_none() && provides(n.library, oc))
                     })
                 {
                     Status::InFolder(other.clone())
@@ -470,6 +495,7 @@ pub fn analyze(files: &[(String, Option<Contents>)]) -> Vec<Finding> {
                 nested: c.nested.clone(),
                 unknown: if c.multi_loader { Vec::new() } else { unknown },
                 unreadable: false,
+                in_jarmods: c.in_jarmods,
             }
         })
         .collect()
@@ -608,16 +634,43 @@ pub fn mod_files(mods_dir: &Path) -> Vec<PathBuf> {
 
 /// Scan a `mods/` folder and identify its files (the whole finder).
 pub async fn scan_folder(l: &Loaders, curseforge_key: Option<&str>, mods_dir: &Path) -> Result<Vec<Finding>> {
+    scan(l, curseforge_key, mods_dir, None).await
+}
+
+/// Scan an instance: `mods/` and the enabled jar mods (shown as
+/// `jarmods/<name>`).
+pub async fn scan_instance(l: &Loaders, curseforge_key: Option<&str>, instance_dir: &Path) -> Result<Vec<Finding>> {
+    scan(l, curseforge_key, &instance_dir.join("mods"), Some(instance_dir)).await
+}
+
+async fn scan(l: &Loaders, curseforge_key: Option<&str>, mods_dir: &Path, instance_dir: Option<&Path>) -> Result<Vec<Finding>> {
     let paths = mod_files(mods_dir);
-    let read: Vec<(String, Vec<u8>)> = paths
+    let mut read: Vec<(String, Vec<u8>)> = paths
         .iter()
         .filter_map(|p| Some((p.file_name()?.to_string_lossy().into_owned(), std::fs::read(p).ok()?)))
         .collect();
+    if let Some(inst) = instance_dir {
+        for m in crate::jarmods::list(inst).into_iter().filter(|m| m.enabled) {
+            if let Ok(b) = std::fs::read(crate::jarmods::dir(inst).join(&m.file)) {
+                read.push((format!("jarmods/{}", m.name), b));
+            }
+        }
+    }
     let contents: Vec<(String, Option<Contents>)> = {
         let read = read.clone();
-        tokio::task::spawn_blocking(move || read.iter().map(|(n, b)| (n.clone(), read_archive(b))).collect())
-            .await
-            .map_err(|e| crate::LoaderError::Failed(e.to_string()))?
+        tokio::task::spawn_blocking(move || {
+            read.iter()
+                .map(|(n, b)| {
+                    let c = read_archive(b).map(|mut c| {
+                        c.in_jarmods = n.starts_with("jarmods/");
+                        c
+                    });
+                    (n.clone(), c)
+                })
+                .collect()
+        })
+        .await
+        .map_err(|e| crate::LoaderError::Failed(e.to_string()))?
     };
     let mut findings = analyze(&contents);
     let ids = identify(l, curseforge_key, &read).await.unwrap_or_default();
@@ -708,6 +761,42 @@ mod tests {
         assert!(shiny.jar_mod, "obfuscated game class inside");
         assert_eq!(shiny.wrapper.as_deref(), Some("Shiny/Jar/"));
         assert!(f[3].unreadable);
+    }
+
+    #[test]
+    fn libraries_in_jar_mods_count_as_installed() {
+        // The Aether: a jar mod in a wrapper folder, with ModLoaderMP inside.
+        let aether = zip(&[
+            ("Aether/READ ME.txt", b"Requires AudioMod".to_vec()),
+            ("Aether/Jar/mod_Aether.class", class_file("mod_Aether", &["BaseModMp"])),
+            ("Aether/Jar/BaseModMp.class", class_file("BaseModMp", &[])),
+            ("Aether/Jar/abc.class", class_file("abc", &[])),
+        ]);
+        let planes = zip(&[("mod_Planes.class", class_file("mod_Planes", &["BaseModMp", "PlayerBase"]))]);
+        let player_api = zip(&[("PlayerBase.class", class_file("PlayerBase", &[])), ("dw.class", class_file("dw", &[]))]);
+        let in_jarmods = |b: &[u8]| {
+            read_archive(b).map(|mut c| {
+                c.in_jarmods = true;
+                c
+            })
+        };
+        // In mods/, the Aether's bundled ModLoaderMP doesn't count.
+        let f = analyze(&[("planes.zip".into(), read_archive(&planes)), ("aether.zip".into(), read_archive(&aether))]);
+        assert!(f[0].needs.iter().all(|n| n.status == Status::Missing), "{:?}", f[0].needs);
+        assert_eq!(f[1].wrapper.as_deref(), Some("Aether/Jar/"));
+        assert!(f[1].jar_mod, "a Jar/ folder is a jar mod");
+        // In the jar mods list it does, and so does PlayerAPI there.
+        let f = analyze(&[
+            ("planes.zip".into(), read_archive(&planes)),
+            ("jarmods/aether.zip".into(), in_jarmods(&aether)),
+            ("jarmods/PlayerAPI.zip".into(), in_jarmods(&player_api)),
+        ]);
+        let st = |id: &str| f[0].needs.iter().find(|n| n.library.id == id).map(|n| n.status.clone());
+        assert_eq!(st("modloadermp"), Some(Status::InJarMods("aether.zip".into())));
+        assert_eq!(st("playerapi"), Some(Status::InJarMods("PlayerAPI.zip".into())));
+        assert!(f[1].in_jarmods);
+        let aether_needs = &f[1].needs;
+        assert!(aether_needs.iter().any(|n| n.library.id == "audiomod" && n.status == Status::Missing));
     }
 
     #[test]

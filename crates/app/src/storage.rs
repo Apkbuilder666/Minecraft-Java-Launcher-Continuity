@@ -143,7 +143,12 @@ fn name_of(p: &Path) -> String {
 pub fn used_versions(paths: &LauncherPaths) -> BTreeSet<String> {
     let mut want: Vec<String> = mclaunch_core::instance::list_instances(paths)
         .into_iter()
-        .flat_map(|i| [i.version_id, i.mc_version])
+        .flat_map(|i| {
+            // a ModLoader instance's jar with its jar mods
+            let jar = (i.loader == mclaunch_core::LoaderKind::ModLoader)
+                .then(|| mclaunch_loaders::jarmods::version_id(&i.version_id, &i.name));
+            [i.version_id, i.mc_version].into_iter().chain(jar)
+        })
         .chain(mclaunch_server::list_servers(paths).into_iter().map(|s| s.mc_version))
         .filter(|v| !v.is_empty())
         .collect();

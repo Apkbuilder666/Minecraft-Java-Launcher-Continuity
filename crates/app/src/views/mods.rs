@@ -63,6 +63,8 @@ pub struct ModsUi {
     watch: Option<(u64, std::time::Instant)>,
     /// ModLoader dependency finder (ModLoader instances).
     pub mldeps: crate::views::mldeps::MlDepsUi,
+    /// Jar mods list (ModLoader instances).
+    pub jarmods: crate::views::jarmods::JarModsUi,
 }
 
 /// Minecraft version → compatible loader → mod version.
@@ -177,6 +179,7 @@ impl Default for ModsUi {
             issues_open: false,
             watch: None,
             mldeps: crate::views::mldeps::MlDepsUi::new(),
+            jarmods: Default::default(),
         }
     }
 }
@@ -521,6 +524,9 @@ enum Action {
     Details(ProjectRef, String),
     Recheck,
     ScanModLoader(String),
+    /// Instance, file in `mods/`.
+    MoveToJarMods(String, String),
+    AddJarMods(String),
 }
 
 /// Names, sizes and modified times of the jars in a folder, as one number.
@@ -745,6 +751,8 @@ fn body(app: &mut McApp, ui: &mut Ui, browse_mode: bool) {
                 app.refresh_mods();
             }
             Action::ScanModLoader(n) => app.scan_modloader_deps(n),
+            Action::MoveToJarMods(n, f) => app.move_to_jarmods(&n, &f),
+            Action::AddJarMods(n) => app.pick_jar_mods(&n),
             Action::Url(u) => {
                 if let Err(e) = open::that_detached(&u) {
                     app.toast(ToastKind::Error, format!("Cannot open {u}: {e}"));
@@ -764,7 +772,10 @@ fn installed_tab(app: &mut McApp, ui: &mut Ui, actions: &mut Vec<Action>) {
             actions.extend(acts.into_iter().map(|a| match a {
                 crate::views::mldeps::Act::Scan => Action::ScanModLoader(n.clone()),
                 crate::views::mldeps::Act::Url(u) => Action::Url(u),
+                crate::views::mldeps::Act::MoveToJarMods(f) => Action::MoveToJarMods(n.clone(), f),
+                crate::views::mldeps::Act::AddJarMods => Action::AddJarMods(n.clone()),
             }));
+            crate::views::jarmods::section(app, ui, &n);
         }
     }
     let st = &mut app.mods_ui;

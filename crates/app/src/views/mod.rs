@@ -5,6 +5,7 @@ pub mod content;
 pub mod details;
 pub mod gameoptions;
 pub mod instances;
+pub mod jarmods;
 pub mod java;
 pub mod lan;
 pub mod loaders;

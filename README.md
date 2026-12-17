@@ -204,7 +204,9 @@ builds `versions/<mc>-ModLoader/`: the vanilla jar with ModLoader merged in and
 `META-INF/` removed, pinned by SHA-1 so Verify/Repair keep it. The game starts
 through a tiny launcher class (`mclaunch.LegacyLaunch`, source in
 `crates/loaders/java/`) instead of LaunchWrapper, because ModLoader can't read
-LaunchWrapper's `jar:` class locations. Mods go in the instance's `mods/` folder,
+LaunchWrapper's `jar:` class locations. Mods go in the instance's `mods/` folder
+(mods that replace Minecraft's own classes go in its **Jar mods** list, see
+[Jar mods](#jar-mods-experimental)),
 and Browse → Mods filters Modrinth by its `modloader` loader. The Minecraft
 version list on the Loaders tab includes Beta and Alpha versions for this.
 
@@ -312,17 +314,56 @@ Mods tab of a ModLoader instance, **🔍 Scan mods** reads every `.jar` and
   and **old Forge**, plus **Not Enough Items** and **TooManyItems** as
   optional,
 - whether each one **comes with the mod**, is **in another file** in
-  `mods/`, or is **missing**, with links to get it (Modrinth for
-  ModLoaderMP, [MCArchive](https://mcarchive.net) for all of them),
-- warnings for **jar mods** (they replace Minecraft's own classes and can't
-  be loaded from `mods/`) and for downloads whose classes sit in a folder
-  inside the zip.
+  `mods/`, is **in jar mods** (see below; a library bundled inside a jar mod
+  such as the Aether counts too), or is **missing**, with links to get it
+  (Modrinth for ModLoaderMP, [MCArchive](https://mcarchive.net) for all of
+  them) and **Add to jar mods…** to add the download,
+- **jar mods** found in `mods/` (they replace Minecraft's own classes and
+  can't be loaded from there), with **Move to Jar mods**, and downloads
+  whose classes sit in a folder inside the zip.
 
 Mods for several loaders at once (with `fabric.mod.json` too, for example)
 only get optional suggestions. Tested against real ModLoader mods from
 Modrinth: The Aether, Equivalent Exchange, ComputerCraft, Block Helper,
 Spawn Eggs, Mouse Tweaks, Agenta and others. ModLoader mods that come as
 `.zip` files are listed, switched on and off, imported and dropped like jars.
+
+### Jar mods (experimental)
+
+Many ModLoader-era mods and libraries (ModLoaderMP, PlayerAPI, GuiAPI,
+AudioMod, ShockAhPI, the Aether, …) are **jar mods**: they replace classes
+inside Minecraft's own jar, so they can't go in `mods/`. ModLoader instances
+have a **Jar mods** section on the Mods tab for them, backed by the
+instance's `jarmods/` folder:
+
+- **Add jar mods…**, or drop zips and jars on the section. Drag rows (or use
+  **⬆ ⬇**) to set the order; the switch turns one off (renamed to
+  `.disabled`), and 🗑 moves it to the recycle bin. Like `mods/`, `jarmods/`
+  is user data: the launcher only adds files there.
+- **Order:** they are merged top to bottom, so when two change the same
+  file, **the lower one wins**. Two jar mods that replace the same classes
+  get a warning saying which one wins; so does one whose name or readme
+  says it is for another Minecraft version ("for Minecraft Beta 1.7.3").
+- **The game jar** is built when the list changes and checked again before
+  each launch: the instance's `<mc>-ModLoader` jar (vanilla + ModLoader),
+  then each jar mod that is on, in order, with `META-INF/` left out. A mod
+  whose files sit in a folder inside its zip (`Aether_1.04/Jar/`,
+  `MINECRAFT-JAR/`, `ComputerCraft/`) is merged from that folder; readmes
+  and other files outside it are not. The result is a version of its own,
+  `versions/<mc>-ModLoader-jarmods-<instance>/`, which inherits the
+  ModLoader version and pins the jar's SHA-1, so Verify and Repair keep it.
+  It is only rebuilt when something changed (the jar mods, their order or
+  the ModLoader jar); the shared `<mc>-ModLoader` jar and other instances
+  are never touched.
+- If a jar mod can't be read, the message names the file and nothing is
+  launched. With every jar mod off, the plain ModLoader version starts.
+- A jar mod dropped or imported into `mods/` (or found there by the
+  dependency finder) gets a one-click **Move to Jar mods**.
+
+Tested with real files: ModLoaderMP 1.2.5 on Minecraft 1.2.5 with the real
+ModLoader (the game starts and ModLoader loads ModLoaderMP from the merged
+jar), and The Aether on Minecraft 1.0, merged from its `Jar/` folder with the
+ModLoaderMP, PlayerAPI and ShockAhPI it bundles. The merged jars pass Verify.
 
 ## Modpacks
 
@@ -679,6 +720,7 @@ cargo test -p mclaunch-loaders -- --ignored live_search_each_kind   # Browse: se
 cargo test -p mclaunch-loaders --lib -- --ignored live_modrinth_details   # Browse: project details
 MCLAUNCH_IT_ROOT=/path/to/root cargo test -p mclaunch -- --ignored apply_with_real_jars   # skin pack vs real jars
 cargo test -p mclaunch-loaders --test mldeps_it -- --ignored   # ModLoader dependency finder on real mods (The Aether, …)
+MCLAUNCH_IT_MODLOADER_DIR=/path/with/ModLoader-zips cargo test -p mclaunch-loaders --test jarmods_it -- --ignored --nocapture   # jar mods merged on real Minecraft, then Verify
 cargo test -p mclaunch -- --ignored --nocapture live_server_performance   # real Paper server: TPS, memory, players
 MCLAUNCH_IT_ROOT=/path/to/root MCLAUNCH_IT_MODLOADER="/path/ModLoader 1.5.2.zip" cargo test -p mclaunch-loaders -- --ignored live_install_real_modloader
 ```
@@ -745,10 +787,10 @@ Long tasks run on tokio. The UI receives progress and results over a
   show in game as your elytra's design; a real cape needs an online account.
 - The mod checker only knows what jars declare. A crash caused by code that
   two mods both change is not something it can predict.
-- ModLoader **jar mods** (and libraries that are jar mods) have to be
-  merged into the game jar, which mclaunch doesn't do yet. The dependency
-  finder is experimental: it can miss a library or suggest one a mod
-  doesn't really need.
+- The ModLoader dependency finder and jar mods are experimental: the
+  finder can miss a library or suggest one a mod doesn't really need, and
+  not every pair of jar mods was made to work together (the warnings say
+  when two replace the same classes).
 - The UI is English only for now.
 - The header font is *Press Start 2P* (SIL Open Font License 1.1, see
   `crates/app/assets/fonts/OFL.txt`).
