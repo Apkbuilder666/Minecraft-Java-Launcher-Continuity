@@ -17,7 +17,7 @@ pub mod rules;
 pub mod version;
 
 pub use config::Config;
-pub use instance::{InstanceConfig, LoaderKind};
+pub use instance::{mojang_style_version, InstanceConfig, LoaderKind};
 pub use manifest::{ManifestEntry, VersionManifest, VersionType};
 pub use paths::LauncherPaths;
 pub use progress::{Progress, ProgressFn};

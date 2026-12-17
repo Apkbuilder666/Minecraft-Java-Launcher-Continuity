@@ -177,6 +177,53 @@ pub fn validate_name(name: &str) -> std::result::Result<(), String> {
     Ok(())
 }
 
+/// A Minecraft version written the way Mojang's version list writes it,
+/// from the forms ModLoader zips and classes use: `1.0.0` → `1.0`,
+/// `Beta 1.7.3` / `beta_1.7.3` / `B1.7.3` → `b1.7.3`, `Alpha 1.2.6` →
+/// `a1.2.6`. Mojang never writes a `.0` patch number (`1.0`, `1.21`), so a
+/// trailing `.0` after two numbers is dropped. Anything that doesn't look
+/// like a version is returned trimmed, as it is.
+pub fn mojang_style_version(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let mut rest = lower.as_str();
+    for word in ["minecraft", "mc"] {
+        if let Some(r) = rest.strip_prefix(word) {
+            rest = r.trim_start_matches([' ', '-', '_']);
+        }
+    }
+    // `beta 1.7.3`, `b1.7.3`, `alpha 1.2.6`, `release 1.0`
+    let after = |rest: &str, word: &str| -> Option<String> {
+        let r = rest.strip_prefix(word)?;
+        let r = r.trim_start_matches([' ', '-', '_']);
+        r.starts_with(|c: char| c.is_ascii_digit()).then(|| r.to_string())
+    };
+    let (prefix, rest) = if let Some(r) = after(rest, "beta").or_else(|| after(rest, "b")) {
+        ("b", r)
+    } else if let Some(r) = after(rest, "alpha").or_else(|| after(rest, "a")) {
+        ("a", r)
+    } else if let Some(r) = after(rest, "release") {
+        ("", r)
+    } else {
+        ("", rest.to_string())
+    };
+    if !rest.starts_with(|c: char| c.is_ascii_digit()) {
+        return trimmed.to_string();
+    }
+    let (numbers, suffix) = match rest.split_once('_') {
+        Some((n, s)) => (n, format!("_{s}")),
+        None => (rest.as_str(), String::new()),
+    };
+    if !numbers.split('.').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())) {
+        return trimmed.to_string();
+    }
+    let mut parts: Vec<&str> = numbers.split('.').collect();
+    if parts.len() >= 3 && parts.last() == Some(&"0") {
+        parts.pop();
+    }
+    format!("{prefix}{}{suffix}", parts.join("."))
+}
+
 impl InstanceConfig {
     pub fn new(name: &str, mc_version: &str, default_ram_mb: u32) -> Self {
         Self {
@@ -206,6 +253,19 @@ impl InstanceConfig {
         }
         if cfg.mc_version.is_empty() {
             cfg.mc_version = cfg.version_id.clone();
+        }
+        // ModLoader instances made from a zip that named its version the
+        // ModLoader way (`1.0.0`) use Mojang's id (`1.0`).
+        if cfg.loader == LoaderKind::ModLoader {
+            let mc = mojang_style_version(&cfg.mc_version);
+            if mc != cfg.mc_version {
+                if cfg.version_id == format!("{}-ModLoader", cfg.mc_version) {
+                    cfg.version_id = format!("{mc}-ModLoader");
+                } else if cfg.version_id == cfg.mc_version {
+                    cfg.version_id = mc.clone();
+                }
+                cfg.mc_version = mc;
+            }
         }
         Ok(cfg)
     }
@@ -264,6 +324,46 @@ pub fn unique_name(paths: &LauncherPaths, base: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn versions_written_the_mojang_way() {
+        for (raw, want) in [
+            ("1.0.0", "1.0"),
+            ("1.0", "1.0"),
+            ("1.2.5", "1.2.5"),
+            ("1.5.2", "1.5.2"),
+            ("1.6.2", "1.6.2"),
+            ("b1.7.3", "b1.7.3"),
+            ("Beta 1.7.3", "b1.7.3"),
+            ("beta_1.7.3", "b1.7.3"),
+            ("B1.7.3", "b1.7.3"),
+            ("Alpha 1.2.6", "a1.2.6"),
+            ("a1.2.6", "a1.2.6"),
+            ("b1.0_01", "b1.0_01"),
+            ("Minecraft 1.0.0", "1.0"),
+            ("release 1.1", "1.1"),
+            (" 1.4.7 ", "1.4.7"),
+            ("weird", "weird"),
+        ] {
+            assert_eq!(mojang_style_version(raw), want, "{raw}");
+        }
+    }
+
+    #[test]
+    fn modloader_instances_stored_as_1_0_0_load_as_1_0() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(
+            d.path().join(INSTANCE_FILE),
+            "name = \"Old\"\nversion_id = \"1.0.0-ModLoader\"\nmc_version = \"1.0.0\"\nloader = \"modloader\"\n",
+        )
+        .unwrap();
+        let cfg = InstanceConfig::load(d.path()).unwrap();
+        assert_eq!(cfg.mc_version, "1.0");
+        assert_eq!(cfg.version_id, "1.0-ModLoader");
+        // Other loaders are left alone.
+        std::fs::write(d.path().join(INSTANCE_FILE), "name = \"X\"\nversion_id = \"1.0.0\"\nmc_version = \"1.0.0\"\n").unwrap();
+        assert_eq!(InstanceConfig::load(d.path()).unwrap().mc_version, "1.0.0");
+    }
 
     #[test]
     fn names() {

@@ -91,6 +91,14 @@ impl McApp {
         if self.loaders_ui.installing.is_some() {
             return;
         }
+        // ModLoader names versions its own way (`1.0.0` for Mojang's `1.0`).
+        let (mc, version) = if software == Software::ModLoader {
+            let id = mclaunch_loaders::modloader::match_version(&mc, self.manifest.as_ref())
+                .unwrap_or_else(|_| mclaunch_core::mojang_style_version(&mc));
+            (id.clone(), id)
+        } else {
+            (mc, version)
+        };
         self.loaders_ui.installing = Some(software);
         let runtimes = self.java.clone();
         let target = if self.loaders_ui.apply_to_selected {
@@ -130,7 +138,7 @@ impl McApp {
                 }
             };
             cfg.version_id = installed.version_id.clone();
-            cfg.mc_version = mc.clone();
+            cfg.mc_version = installed.mc_version.clone();
             cfg.loader = kind;
             cfg.loader_version = Some(loader_version.clone());
             let name = cfg.name.clone();
@@ -220,6 +228,8 @@ impl McApp {
 /// The game version and loader an instance launches.
 pub struct InstalledGame {
     pub version_id: String,
+    /// The Minecraft version installed (Mojang's id).
+    pub mc_version: String,
     pub loader_version: Option<String>,
 }
 
@@ -233,11 +243,20 @@ pub async fn install_game(
     version: &str,
     progress: &ProgressFn,
 ) -> anyhow::Result<InstalledGame> {
+    // A ModLoader zip may name the version its own way (`1.0.0` for `1.0`).
+    let resolved;
+    let mc = if software == Some(Software::ModLoader) {
+        resolved = mclaunch_loaders::modloader::resolve_for_install(&svc.installer(), mc).await?;
+        resolved.as_str()
+    } else {
+        mc
+    };
     progress(Progress::stage(format!("Installing Minecraft {mc}")));
     svc.installer().install(mc, progress).await?;
     let Some(software) = software else {
         return Ok(InstalledGame {
             version_id: mc.to_string(),
+            mc_version: mc.to_string(),
             loader_version: None,
         });
     };
@@ -257,6 +276,7 @@ pub async fn install_game(
         .await?;
     Ok(InstalledGame {
         version_id: installed.version_id,
+        mc_version: installed.mc_version,
         loader_version: Some(installed.loader_version),
     })
 }

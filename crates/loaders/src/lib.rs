@@ -293,6 +293,16 @@ impl Loaders {
         java: Option<&Path>,
         progress: &ProgressFn,
     ) -> Result<InstalledLoader> {
+        // ModLoader zips name versions their own way (`1.0.0` for `1.0`).
+        let resolved;
+        let mc = if software == Software::ModLoader {
+            resolved = modloader::resolve_for_install(&self.installer, mc).await?;
+            resolved.as_str()
+        } else {
+            mc
+        };
+        // ModLoader's "version" is the Minecraft version it is for.
+        let version = if software == Software::ModLoader { mc } else { version };
         // The vanilla version must be complete first.
         progress(Progress::stage(format!("Installing Minecraft {mc}")));
         self.installer.install(mc, progress).await?;

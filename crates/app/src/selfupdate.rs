@@ -761,6 +761,25 @@ mod tests {
         assert!(offer(&draft, "1.2.0", Some(p)).is_none());
     }
 
+    #[test]
+    fn v1_3_0_is_offered_the_hotfix() {
+        let p = "mclaunch-macos-intel";
+        let hotfix = rel(
+            "v1.3.0-hotfix",
+            &["mclaunch-macos-intel-v1.3.0-hotfix.tar.gz", "mclaunch-windows-x64-v1.3.0-hotfix.zip"],
+        );
+        assert!(parse_version("1.3.0-hotfix") > parse_version("1.3.0"));
+        // Picked over v1.3.0 even if GitHub's Latest marker still says 1.3.0.
+        let list = vec![hotfix.clone(), rel("v1.3.0", &[]), rel("v1.2.7", &[])];
+        assert_eq!(pick(Some(&list[1]), &list).unwrap().tag_name, "v1.3.0-hotfix");
+        let r = offer(&hotfix, "1.3.0", Some(p)).unwrap();
+        assert_eq!(r.version, "1.3.0-hotfix");
+        assert_eq!(r.asset.unwrap().name, "mclaunch-macos-intel-v1.3.0-hotfix.tar.gz");
+        // Older versions go straight to it; the hotfix itself is not offered again.
+        assert!(offer(&hotfix, "1.2.7", Some(p)).is_some());
+        assert!(offer(&hotfix, "1.3.0-hotfix", Some(p)).is_none());
+    }
+
     fn tar_gz(name: &str, data: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         {

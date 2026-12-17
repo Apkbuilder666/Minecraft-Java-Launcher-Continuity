@@ -197,7 +197,9 @@ installs them into a new instance (or the selected one):
 **Risugami's ModLoader** isn't on Modrinth or CurseForge, so you get the zip for
 your Minecraft version yourself (archived copies exist, e.g. on
 [MCArchive](https://mcarchive.net/mods/modloader)) and import or drop it on the
-Loaders tab. Its Minecraft version is read from `ModLoader.class`. Installing
+Loaders tab. Its Minecraft version is read from `ModLoader.class` (or the file
+name) and matched to the name Mojang's version list uses: ModLoader 1.0.0 is
+Minecraft `1.0`, "Beta 1.7.3" is `b1.7.3`. Installing
 builds `versions/<mc>-ModLoader/`: the vanilla jar with ModLoader merged in and
 `META-INF/` removed, pinned by SHA-1 so Verify/Repair keep it. The game starts
 through a tiny launcher class (`mclaunch.LegacyLaunch`, source in
