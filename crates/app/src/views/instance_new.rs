@@ -10,7 +10,7 @@ use std::sync::Arc;
 use eframe::egui::{self, RichText, Ui};
 use mclaunch_core::instance::{InstanceConfig, LoaderKind};
 use mclaunch_java::JavaPick;
-use mclaunch_loaders::{LoaderVersion, Loaders, Software};
+use mclaunch_loaders::{mods, LoaderVersion, Loaders, Software};
 use mclaunch_server::presets::GameMode;
 use mclaunch_server::worldgen::{self, WorldRequest};
 
@@ -43,6 +43,10 @@ pub struct NewSetup {
     /// Empty: the mode's.
     pub difficulty: String,
     pub eula: bool,
+    /// A community mode (OneBlock, Skyblock, …) for the starting world.
+    pub community: crate::views::community::CommunityState,
+    /// More mods to install after the loader (a server's client mods).
+    pub extra_mods: Vec<mclaunch_loaders::mods::ProjectRef>,
 }
 
 impl NewSetup {
@@ -57,8 +61,33 @@ impl NewSetup {
 
     /// Is there more to do than saving the instance?
     pub fn has_work(&self) -> bool {
-        self.loader.is_some() || self.world.is_some()
+        self.loader.is_some() || self.world.is_some() || self.community.special.is_some() || !self.extra_mods.is_empty()
     }
+
+    /// Is a starting world made (plain or community mode)?
+    pub fn makes_world(&self) -> bool {
+        self.world.is_some() || self.community.special.is_some()
+    }
+}
+
+/// What a community mode is set up as for this new instance: data packs
+/// for vanilla, mods for Fabric, Forge or NeoForge (the world is made by a
+/// server of that loader, which Quilt doesn't have).
+pub fn target(dlg: &InstanceDialog) -> Option<mclaunch_loaders::community::Target> {
+    if !plain_version(dlg) {
+        return None;
+    }
+    let loader = match dlg.setup.as_ref()?.loader {
+        None => LoaderKind::Vanilla,
+        Some(Software::Fabric) => LoaderKind::Fabric,
+        Some(Software::Forge) => LoaderKind::Forge,
+        Some(Software::NeoForge) => LoaderKind::NeoForge,
+        Some(_) => return None,
+    };
+    mclaunch_loaders::community::Target::for_instance(loader)
+}
+
+impl NewSetup {
 }
 
 fn loader_text(s: Option<Software>) -> &'static str {
@@ -221,16 +250,30 @@ pub fn guided(app: &McApp, ui: &mut Ui, dlg: &mut InstanceDialog) -> bool {
                 "Start with a world?",
                 "Made for this new instance before you play. OneBlock, Skyblock and Void need Minecraft 1.20 or newer.",
             );
+            let t = target(dlg);
+            let mc = dlg.cfg.mc_version.clone();
             if let Some(st) = dlg.setup.as_mut() {
-                egui::ScrollArea::vertical().id_salt("new_inst_modes").max_height(330.0).show(ui, |ui| {
-                    setup::mode_cards(ui, &pal, &mut st.world, &release, Some(("No world", "Make your worlds in the game, as usual.")), 3);
+                egui::ScrollArea::vertical().id_salt("new_inst_modes").max_height(360.0).show(ui, |ui| {
+                    // plain modes (with "No world"); a community mode replaces them
+                    let mut sel = st.world;
+                    let active = st.community.special.is_none();
+                    if setup::mode_cards(ui, &pal, &mut sel, &release, Some(("No world", "Make your worlds in the game, as usual.")), 3, active) {
+                        st.world = sel;
+                        st.community.special = None;
+                    }
+                    ui.add_space(4.0);
+                    if crate::views::community::mode_cards(ui, &pal, &mut st.community, t.as_ref(), false, 3) {
+                        st.world = None;
+                    }
+                    crate::views::community::chosen_panel(ui, &pal, &mut st.community, t.as_ref(), &mc, false, app.config.offline_mode);
                 });
-                if let Some(mode) = st.world {
+                let label = st.community.special.map(|m| m.label()).or(st.world.map(|m| m.label()));
+                if let Some(label) = label {
                     ui.horizontal(|ui| {
                         ui.label("World name");
                         ui.add(egui::TextEdit::singleline(&mut st.world_name).desired_width(220.0));
-                        if st.world_name.is_empty() || st.world_name == "New World" {
-                            st.world_name = format!("{} world", mode.label());
+                        if st.world_name.is_empty() || st.world_name == "New World" || st.world_name.ends_with(" world") && !st.world_name.starts_with(label) {
+                            st.world_name = format!("{label} world");
                         }
                     });
                     setup::eula_box(
@@ -266,9 +309,10 @@ pub fn guided(app: &McApp, ui: &mut Ui, dlg: &mut InstanceDialog) -> bool {
                     ui.set_width(ui.available_width());
                     let loader = st.loader.map(|s| format!(" with {}", s.label())).unwrap_or_default();
                     ui.label(format!("🌍 Minecraft {}{loader}", dlg.cfg.mc_version));
-                    match st.world {
-                        Some(m) => ui.label(format!("{} {} world \"{}\"", m.icon(), m.label(), st.world_name)),
-                        None => ui.label("No world yet"),
+                    match (st.community.special, st.community.candidate(), st.world) {
+                        (Some(m), Some(c), _) => ui.label(format!("{} {} world \"{}\" with {}", m.icon(), m.label(), st.world_name, c.title)),
+                        (_, _, Some(m)) => ui.label(format!("{} {} world \"{}\"", m.icon(), m.label(), st.world_name)),
+                        _ => ui.label("No world yet"),
                     };
                 });
             }
@@ -279,6 +323,10 @@ pub fn guided(app: &McApp, ui: &mut Ui, dlg: &mut InstanceDialog) -> bool {
     }
     ui.add_space(6.0);
     let mut create = false;
+    let target_now = target(dlg);
+    let target_ok = target_now.as_ref();
+    let mc_now = dlg.cfg.mc_version.clone();
+    let offline = app.config.offline_mode;
     ui.horizontal(|ui| {
         let Some(st) = dlg.setup.as_mut() else { return };
         if st.step > 0 && ui.button("◀ Back").clicked() {
@@ -295,7 +343,7 @@ pub fn guided(app: &McApp, ui: &mut Ui, dlg: &mut InstanceDialog) -> bool {
                 0 if st.loader.is_some() && matches!(&st.versions, Some(Ok(v)) if v.is_empty()) => {
                     Some(format!("{} has no version for this Minecraft", st.loader.map(|s| s.label()).unwrap_or("")))
                 }
-                1 => world_problem(st, &release),
+                1 => world_problem(st, &release, target_ok, &mc_now, offline),
                 _ => None,
             };
             if dlg.error.is_none() {
@@ -307,9 +355,21 @@ pub fn guided(app: &McApp, ui: &mut Ui, dlg: &mut InstanceDialog) -> bool {
 }
 
 /// Why the starting world can't be made as set (or `None`).
-pub fn world_problem(st: &NewSetup, release: &str) -> Option<String> {
-    let mode = st.world?;
-    if let Err(e) = mode.available(release) {
+pub fn world_problem(
+    st: &NewSetup,
+    release: &str,
+    target: Option<&mclaunch_loaders::community::Target>,
+    mc: &str,
+    offline: bool,
+) -> Option<String> {
+    if !st.makes_world() {
+        return None;
+    }
+    if st.community.special.is_some() {
+        if let Some(p) = st.community.problem(target, mc, offline) {
+            return Some(p);
+        }
+    } else if let Some(Err(e)) = st.world.map(|m| m.available(release)) {
         return Some(e);
     }
     if !mclaunch_safety::is_plain_name(st.world_name.trim()) || st.world_name.trim().is_empty() {
@@ -325,15 +385,43 @@ pub fn world_problem(st: &NewSetup, release: &str) -> Option<String> {
 pub fn advanced_rows(app: &McApp, ui: &mut Ui, dlg: &mut InstanceDialog) {
     let pal = app.pal;
     let release = setup::release_time(app, &dlg.cfg.mc_version);
+    let t = target(dlg);
+    let mc = dlg.cfg.mc_version.clone();
     ui.label("Mod loader");
     ui.vertical(|ui| loader_picker(ui, &pal, dlg, false));
     ui.end_row();
     let Some(st) = dlg.setup.as_mut() else { return };
     ui.label("Starting world");
     ui.vertical(|ui| {
-        let label = st.world.map(|m| format!("{} {}", m.icon(), m.label())).unwrap_or_else(|| "None (make one in the game)".into());
-        egui::ComboBox::from_id_salt("new_world_mode").selected_text(label).show_ui(ui, |ui| {
-            ui.selectable_value(&mut st.world, None, "None (make one in the game)");
+        let label = match (st.community.special, st.world) {
+            (Some(sp), _) => format!("{} {} (community)", sp.icon(), sp.label()),
+            (None, Some(m)) => format!("{} {}", m.icon(), m.label()),
+            _ => "None (make one in the game)".into(),
+        };
+        egui::ComboBox::from_id_salt("new_world_mode").selected_text(label).height(420.0).show_ui(ui, |ui| {
+            if ui.selectable_label(st.world.is_none() && st.community.special.is_none(), "None (make one in the game)").clicked() {
+                st.world = None;
+                st.community.special = None;
+            }
+            ui.label(widgets::dim("Community modes (experimental)", &pal));
+            for sp in mclaunch_loaders::community::Special::ALL {
+                let why = match (t.as_ref(), st.community.avail.get(&sp)) {
+                    (None, _) => Some("Community modes need Vanilla, Fabric, Forge or NeoForge here".to_string()),
+                    _ if sp.servers_only() => Some("For servers only".to_string()),
+                    (_, Some(Some(Ok(_)))) => None,
+                    (_, Some(Some(Err(e)))) => Some(e.clone()),
+                    _ => Some("Checking Modrinth…".to_string()),
+                };
+                let r = ui.add_enabled(why.is_none(), egui::SelectableLabel::new(st.community.special == Some(sp), format!("{} {}", sp.icon(), sp.label())));
+                let r = r.on_hover_text(sp.description());
+                if let Some(w) = why {
+                    r.on_disabled_hover_text(w);
+                } else if r.clicked() {
+                    st.community.special = Some(sp);
+                    st.world = None;
+                }
+            }
+            ui.separator();
             for m in GameMode::ALL {
                 let why = m.available(&release).err();
                 let r = ui.add_enabled(why.is_none(), egui::SelectableLabel::new(st.world == Some(m), format!("{} {}", m.icon(), m.label())));
@@ -342,14 +430,19 @@ pub fn advanced_rows(app: &McApp, ui: &mut Ui, dlg: &mut InstanceDialog) {
                     r.on_disabled_hover_text(w);
                 } else if r.clicked() {
                     st.world = Some(m);
+                    st.community.special = None;
                 }
             }
         });
-        if let Some(mode) = st.world {
+        if st.community.special.is_some() {
+            crate::views::community::chosen_panel(ui, &pal, &mut st.community, t.as_ref(), &mc, false, app.config.offline_mode);
+        }
+        let label = st.community.special.map(|m| m.label()).or(st.world.map(|m| m.label()));
+        if let Some(mode_label) = label {
             egui::Grid::new("new_world_opts").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
                 ui.label("Name");
                 if st.world_name.is_empty() || st.world_name == "New World" {
-                    st.world_name = format!("{} world", mode.label());
+                    st.world_name = format!("{mode_label} world");
                 }
                 ui.add(egui::TextEdit::singleline(&mut st.world_name).desired_width(220.0));
                 ui.end_row();
@@ -379,70 +472,160 @@ pub fn advanced_rows(app: &McApp, ui: &mut Ui, dlg: &mut InstanceDialog) {
 
 impl McApp {
     /// Save a new instance, then install its loader and make its starting
-    /// world in the background.
+    /// world in the background. With a community mode, everything it needs is
+    /// downloaded and checked first: if that fails, nothing is created and
+    /// the window comes back with the reason.
     pub(crate) fn create_instance_with_setup(&mut self, cfg: InstanceConfig, st: NewSetup) {
-        if let Err(e) = self.save_instance(&cfg) {
-            self.toast(ToastKind::Error, e);
-            return;
+        let community = st.community.special.zip(st.community.candidate().cloned());
+        if community.is_none() {
+            if let Err(e) = self.save_instance(&cfg) {
+                self.toast(ToastKind::Error, e);
+                return;
+            }
+            self.select_instance(&cfg.name);
         }
-        self.select_instance(&cfg.name);
         let runtimes = self.java.clone();
         let include_system = self.config.use_system_java;
         let auto_java = self.config.auto_install_java;
+        let key = self.config.curseforge_key();
         let name = cfg.name.clone();
+        // the window, to bring back if a community mode can't be set up
+        let reopen = community.as_ref().map(|_| {
+            let mut d = crate::views::instances::InstanceDialog::new_instance(self, Some(&cfg.mc_version));
+            d.cfg = cfg.clone();
+            d.setup = Some(st.clone());
+            d
+        });
+        let target = community.as_ref().and_then(|_| {
+            let loader = match st.loader {
+                None => LoaderKind::Vanilla,
+                Some(Software::Fabric) => LoaderKind::Fabric,
+                Some(Software::Forge) => LoaderKind::Forge,
+                Some(Software::NeoForge) => LoaderKind::NeoForge,
+                Some(_) => return None,
+            };
+            mclaunch_loaders::community::Target::for_instance(loader)
+        });
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let staging = self.services().paths.cache_dir().join("community-staging").join(format!("{:x}", nanos & 0xffff_ffff));
         self.backend.job(format!("Setting up {name}"), move |j| async move {
             let svc = j.services.clone();
             let mut cfg = cfg;
             let mc = cfg.mc_version.clone();
             let mut done = Vec::new();
-            if let Some(sw) = st.loader {
-                let version = match st.loader_version.clone() {
-                    Some(v) => v,
-                    None => {
-                        let (v, _) = Loaders::new(svc.installer()).versions(sw, &mc).await?;
-                        recommended(&v).ok_or_else(|| anyhow::anyhow!("{} has no version for Minecraft {mc}", sw.label()))?
-                    }
-                };
-                let game = crate::views::loaders::install_game(&svc, &runtimes, Some(sw), &mc, &version, &j.progress).await?;
-                cfg.version_id = game.version_id;
-                cfg.mc_version = game.mc_version;
-                cfg.loader = sw.loader_kind().unwrap_or_default();
-                cfg.loader_version = game.loader_version;
-                cfg.save(&svc.paths, &svc.safe)?;
-                done.push(format!("{} {}", sw.label(), version));
-            }
-            if let Some(mode) = st.world {
-                let resolved = svc.installer().ensure_json_chain(&cfg.mc_version, None).await?;
-                let required = mclaunch_core::javareq::required_java(&resolved.merged);
-                let release = resolved.merged.release_time.clone().unwrap_or_default();
-                let mut runtimes = runtimes;
-                if auto_java {
-                    if let Some((report, note)) =
-                        crate::javainstall::ensure_for_launch(&svc, &runtimes, required, &cfg.mc_version, include_system, &j.progress).await?
-                    {
-                        runtimes = report.runtimes.clone();
+            let loaders = Loaders::new(svc.installer());
+
+            // 1. a community mode's files, all downloaded and checked
+            let mut staged = None;
+            if let (Some((mode, cand)), Some(t)) = (&community, &target) {
+                match mclaunch_loaders::community::stage(&loaders, key.as_deref(), *mode, cand, t, &mc, &staging, &j.progress).await {
+                    Ok(s) => staged = Some(s),
+                    Err(e) => {
+                        let _ = svc.safe.remove_dir_all(&staging);
+                        let msg = format!("Nothing was set up: {e}");
+                        let back = msg.clone();
                         j.backend.apply(move |app| {
-                            app.java = report.runtimes;
-                            app.java_errors = report.errors;
-                            app.toast(ToastKind::Success, note);
+                            if let Some(mut d) = reopen {
+                                d.error = Some(back);
+                                app.instance_dialog = Some(d);
+                            }
                         });
+                        anyhow::bail!("{msg}");
                     }
                 }
-                let java = match mclaunch_java::pick_runtime(&runtimes, required, &cfg.mc_version) {
-                    JavaPick::Exact(r) | JavaPick::Compatible(r) => r.java_bin.clone(),
-                    JavaPick::Missing(m) => anyhow::bail!("{m}"),
-                };
-                let mut extra = Vec::new();
-                if !st.difficulty.is_empty() {
-                    extra.push(("difficulty".to_string(), st.difficulty.clone()));
-                }
-                let world = st.world_name.trim().to_string();
-                let req = WorldRequest { mc: cfg.mc_version.clone(), release_time: release, mode, name: world.clone(), seed: st.seed.trim().to_string(), extra };
-                let dest = svc.paths.instance_dir(&cfg.name).join("saves").join(&world);
-                let on_line: Arc<dyn Fn(String) + Send + Sync> = Arc::new(|l: String| tracing::debug!(target: "worldgen", "{l}"));
-                worldgen::generate(&Loaders::new(svc.installer()), &java, &req, &dest, on_line, &j.progress).await?;
-                done.push(format!("{} world \"{world}\"", mode.label()));
+                cfg.save(&svc.paths, &svc.safe)?;
             }
+            let result = async {
+                // 2. the mod loader
+                if let Some(sw) = st.loader {
+                    let version = match st.loader_version.clone() {
+                        Some(v) => v,
+                        None => {
+                            let (v, _) = loaders.versions(sw, &mc).await?;
+                            recommended(&v).ok_or_else(|| anyhow::anyhow!("{} has no version for Minecraft {mc}", sw.label()))?
+                        }
+                    };
+                    let game = crate::views::loaders::install_game(&svc, &runtimes, Some(sw), &mc, &version, &j.progress).await?;
+                    cfg.version_id = game.version_id;
+                    cfg.mc_version = game.mc_version;
+                    cfg.loader = sw.loader_kind().unwrap_or_default();
+                    cfg.loader_version = game.loader_version;
+                    cfg.save(&svc.paths, &svc.safe)?;
+                    done.push(format!("{} {}", sw.label(), version));
+                }
+                // 3. the starting world, made with the mode's content active
+                if st.makes_world() {
+                    let resolved = svc.installer().ensure_json_chain(&cfg.mc_version, None).await?;
+                    let required = mclaunch_core::javareq::required_java(&resolved.merged);
+                    let release = resolved.merged.release_time.clone().unwrap_or_default();
+                    let mut runtimes = runtimes.clone();
+                    if auto_java {
+                        if let Some((report, note)) =
+                            crate::javainstall::ensure_for_launch(&svc, &runtimes, required, &cfg.mc_version, include_system, &j.progress).await?
+                        {
+                            runtimes = report.runtimes.clone();
+                            j.backend.apply(move |app| {
+                                app.java = report.runtimes;
+                                app.java_errors = report.errors;
+                                app.toast(ToastKind::Success, note);
+                            });
+                        }
+                    }
+                    let java = match mclaunch_java::pick_runtime(&runtimes, required, &cfg.mc_version) {
+                        JavaPick::Exact(r) | JavaPick::Compatible(r) => r.java_bin.clone(),
+                        JavaPick::Missing(m) => anyhow::bail!("{m}"),
+                    };
+                    let mut extra = Vec::new();
+                    if !st.difficulty.is_empty() {
+                        extra.push(("difficulty".to_string(), st.difficulty.clone()));
+                    }
+                    let world = st.world_name.trim().to_string();
+                    // a modded world is made by a server of the same loader
+                    let software = match (staged.is_some(), cfg.loader) {
+                        (true, LoaderKind::Fabric) => Some((mclaunch_server::ServerKind::Fabric, cfg.loader_version.clone())),
+                        (true, LoaderKind::Forge) => Some((mclaunch_server::ServerKind::Forge, cfg.loader_version.clone())),
+                        (true, LoaderKind::NeoForge) => Some((mclaunch_server::ServerKind::NeoForge, cfg.loader_version.clone())),
+                        _ => None,
+                    };
+                    let req = WorldRequest {
+                        mc: cfg.mc_version.clone(),
+                        release_time: release,
+                        mode: st.world.unwrap_or(GameMode::Survival),
+                        name: world.clone(),
+                        seed: st.seed.trim().to_string(),
+                        extra,
+                        software,
+                        staged: staged.clone(),
+                    };
+                    let dest = svc.paths.instance_dir(&cfg.name).join("saves").join(&world);
+                    let on_line: Arc<dyn Fn(String) + Send + Sync> = Arc::new(|l: String| tracing::debug!(target: "worldgen", "{l}"));
+                    worldgen::generate(&loaders, &java, &req, &dest, on_line, &j.progress).await?;
+                    let what = match (&community, st.world) {
+                        (Some((m, c)), _) => format!("{} world \"{world}\" with {}", m.label(), c.title),
+                        (None, Some(m)) => format!("{} world \"{world}\"", m.label()),
+                        _ => format!("world \"{world}\""),
+                    };
+                    done.push(what);
+                }
+                // 4. the mode's mods into the instance (data packs are in the world)
+                if let Some(s) = &staged {
+                    let mut only_mods = s.clone();
+                    only_mods.files.retain(|f| matches!(f.dest, mclaunch_loaders::community::Dest::Root(_)));
+                    let dir = svc.paths.instance_dir(&cfg.name);
+                    let added = mclaunch_loaders::community::apply(&svc.safe, &dir, &format!("saves/{}", st.world_name.trim()), &only_mods)?;
+                    done.extend(added);
+                }
+                // 5. mods players need for a server (its client instance)
+                for p in &st.extra_mods {
+                    let t = mods::Target::for_instance(&svc.paths, &cfg);
+                    let r = mods::install(&loaders, key.as_deref(), p, &t, &j.progress).await?;
+                    done.extend(r.installed);
+                }
+                anyhow::Ok(())
+            }
+            .await;
+            let _ = svc.safe.remove_dir_all(&staging);
+            result?;
             let n = cfg.name.clone();
             Ok(JobDone::msg(format!("{n} is ready: {}", done.join(", "))).then(move |app| {
                 app.refresh_instances();

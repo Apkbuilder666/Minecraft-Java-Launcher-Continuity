@@ -1084,6 +1084,10 @@ pub fn title_link(ui: &mut Ui, title: &str) -> egui::Response {
     r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Details, pictures, changelog and dependencies")
 }
 
+pub(crate) fn downloads_label(n: u64) -> String {
+    downloads(n)
+}
+
 fn downloads(n: u64) -> String {
     match n {
         n if n >= 1_000_000 => format!("{:.1}M", n as f64 / 1e6),

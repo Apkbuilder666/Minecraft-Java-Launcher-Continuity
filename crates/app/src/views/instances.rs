@@ -391,6 +391,10 @@ pub(crate) fn version_picker(app: &McApp, ui: &mut Ui, dlg: &mut InstanceDialog)
 }
 
 pub fn dialog(app: &mut McApp, ctx: &egui::Context) {
+    if let Some(d) = app.instance_dialog.as_ref().filter(|d| d.setup.is_some()) {
+        let (t, mc) = (crate::views::instance_new::target(d), d.cfg.mc_version.clone());
+        crate::views::community::poll(app, crate::views::community::Which::Instance, t, &mc);
+    }
     let Some(mut dlg) = app.instance_dialog.take() else {
         return;
     };
@@ -599,7 +603,8 @@ pub fn dialog(app: &mut McApp, ctx: &egui::Context) {
             Some("Choose a Minecraft version".to_string())
         } else if let Some(st) = &dlg.setup {
             let release = crate::views::setup::release_time(app, &cfg.mc_version);
-            crate::views::instance_new::world_problem(st, &release).or_else(|| {
+            let t = crate::views::instance_new::target(&dlg);
+            crate::views::instance_new::world_problem(st, &release, t.as_ref(), &cfg.mc_version, app.config.offline_mode).or_else(|| {
                 (st.loader.is_some() && st.advanced && st.loader_version.is_none() && st.versions.is_none())
                     .then(|| "Wait for the loader versions".to_string())
             })

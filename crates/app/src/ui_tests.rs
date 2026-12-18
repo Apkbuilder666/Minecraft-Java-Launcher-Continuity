@@ -598,7 +598,7 @@ fn jar_mods_add_order_and_turn_off() {
 }
 
 #[test]
-fn guided_server_setup_makes_a_oneblock_server() {
+fn guided_server_setup_makes_a_void_server() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = Harness::new(dir.path(), &[]);
     h.click("🖥  Servers", 0);
@@ -614,9 +614,9 @@ fn guided_server_setup_makes_a_oneblock_server() {
     h.step(Vec::new());
     h.step(Vec::new());
     assert!(h.labels().iter().any(|l| l == "Pick a game mode"));
-    h.click("OneBlock", 0);
+    h.click("Void", 0);
     h.step(Vec::new());
-    assert_eq!(h.app.servers_ui.new_dialog.as_ref().unwrap().mode, mclaunch_server::presets::GameMode::OneBlock);
+    assert_eq!(h.app.servers_ui.new_dialog.as_ref().unwrap().mode, mclaunch_server::presets::GameMode::Void);
     h.click("Next ▶", 0);
     h.step(Vec::new());
     h.step(Vec::new());
@@ -639,8 +639,8 @@ fn guided_server_setup_makes_a_oneblock_server() {
     let props = std::fs::read_to_string(server.join("server.properties")).unwrap();
     assert!(props.contains("level-type=minecraft:flat"), "{props}");
     assert!(props.contains("spawn-protection=0"));
-    assert!(props.contains("generator-settings={\"layers\":[{\"block\":\"minecraft:air\""));
-    assert!(server.join("world/datapacks/mclaunch-oneblock/pack.mcmeta").is_file());
+    assert!(props.contains("\"biome\":\"minecraft:the_void\""), "{props}");
+    assert!(server.join("world/datapacks/mclaunch-void/pack.mcmeta").is_file());
     assert!(std::fs::read_to_string(server.join("eula.txt")).unwrap().contains("eula=true"));
     assert!(h.app.servers.iter().any(|s| s.name == "Sky Friends" && s.kind == mclaunch_server::ServerKind::Paper));
     assert!(h.app.servers_ui.start_after_install.contains("Sky Friends"));
@@ -664,7 +664,7 @@ fn guided_new_instance_steps() {
     h.step(Vec::new());
     h.step(Vec::new());
     assert!(h.labels().iter().any(|l| l == "Start with a world?"));
-    h.click("OneBlock", 0);
+    h.click("Void", 0);
     h.step(Vec::new());
     h.step(Vec::new());
     // the world needs the EULA before going on
@@ -679,8 +679,8 @@ fn guided_new_instance_steps() {
     h.step(Vec::new());
     assert!(h.labels().iter().any(|l| l == "Name it"));
     let setup = h.app.instance_dialog.as_ref().unwrap().setup.clone().unwrap();
-    assert_eq!(setup.world, Some(mclaunch_server::presets::GameMode::OneBlock));
-    assert_eq!(setup.world_name, "OneBlock world");
+    assert_eq!(setup.world, Some(mclaunch_server::presets::GameMode::Void));
+    assert_eq!(setup.world_name, "Void world");
     h.click("✔ Create instance", 0);
     h.step(Vec::new());
     assert!(h.app.instance_dialog.is_none(), "created");
@@ -692,7 +692,7 @@ fn guided_new_instance_steps() {
     assert!(crate::views::instances::InstanceDialog::edit(&cfg).setup.is_none());
 }
 
-/// A new 1.21.1 instance with a OneBlock world, made for real (Mojang's
+/// A new 1.21.1 instance with a Void world, made for real (Mojang's
 /// server, system Java 21). `MCLAUNCH_IT_ROOT` keeps the launcher folder.
 /// `cargo test -p mclaunch -- --ignored --nocapture live_new_instance_world`
 #[test]
@@ -707,13 +707,13 @@ fn live_new_instance_world() {
     let mut d = crate::views::instances::InstanceDialog::new_instance(&h.app, None);
     d.cfg.version_id = "1.21.1".into();
     d.cfg.mc_version = "1.21.1".into();
-    d.cfg.name = "OneBlock 1.21.1".into();
+    d.cfg.name = "Void 1.21.1".into();
     let mut st = d.setup.clone().unwrap();
-    st.world = Some(mclaunch_server::presets::GameMode::OneBlock);
-    st.world_name = "OneBlock".into();
+    st.world = Some(mclaunch_server::presets::GameMode::Void);
+    st.world_name = "Void".into();
     st.eula = true;
     h.app.create_instance_with_setup(d.cfg.clone(), st);
-    let world = std::fs::canonicalize(&root).unwrap().join("instances/OneBlock 1.21.1/saves/OneBlock");
+    let world = std::fs::canonicalize(&root).unwrap().join("instances/Void 1.21.1/saves/Void");
     let start = std::time::Instant::now();
     while !world.join("level.dat").is_file() && start.elapsed().as_secs() < 600 {
         h.step(Vec::new());
@@ -723,7 +723,7 @@ fn live_new_instance_world() {
         h.step(Vec::new());
     }
     assert!(world.join("level.dat").is_file(), "no world made");
-    assert!(world.join("datapacks/mclaunch-oneblock/pack.mcmeta").is_file());
+    assert!(world.join("datapacks/mclaunch-void/pack.mcmeta").is_file());
     assert!(world.join("region").is_dir() || world.join("dimensions").is_dir() || world.join("entities").is_dir());
     println!("made {}", world.display());
 }
@@ -769,4 +769,105 @@ fn play_screen_join_as_character_and_cape() {
     h.step(Vec::new());
     h.step(Vec::new());
     assert!(h.labels().iter().any(|l| l.contains("Characters")), "{:?}", h.labels());
+}
+
+#[test]
+fn community_mode_picker_shows_the_chosen_pack() {
+    use mclaunch_loaders::community::{Candidate, Feature, Found, Special};
+    use mclaunch_loaders::content::ContentVersion;
+    use mclaunch_loaders::mods::{ModFile, ProjectRef, Source};
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = Harness::new(dir.path(), &[]);
+    h.click("🖥  Servers", 0);
+    h.step(Vec::new());
+    let cand = |title: &str, features: &[Feature], downloads: u64| Candidate {
+        source: Source::Modrinth,
+        id: title.to_lowercase(),
+        slug: title.to_lowercase(),
+        title: title.into(),
+        author: "tastybento".into(),
+        description: "A OneBlock plugin".into(),
+        downloads,
+        updated: "2026-11-22T10:00:00Z".into(),
+        page: "https://modrinth.com/plugin/x".into(),
+        features: features.to_vec(),
+        client_side: "unsupported".into(),
+        version: Some(ContentVersion {
+            file: ModFile {
+                project: ProjectRef { source: Source::Modrinth, id: "x".into(), title: title.into() },
+                version_id: "v".into(),
+                version: "1.19.0".into(),
+                file_name: "x.jar".into(),
+                urls: vec![],
+                sha1: None,
+                size: None,
+                deps: vec![],
+                page: String::new(),
+            },
+            game_versions: vec!["1.21.4".into()],
+            loaders: vec!["paper".into()],
+            release: true,
+        }),
+    };
+    let mut dlg = crate::views::server_new::NewServerDialog::new(&h.app);
+    dlg.mc = "1.21.4".into();
+    dlg.step = 1;
+    let t = crate::views::server_new::target(dlg.kind).unwrap();
+    // what the search found (offline here), as the window keeps it
+    let found = Found {
+        candidates: vec![
+            cand("OneBlock (AOneBlock)", &[Feature::PerPlayer, Feature::Progression, Feature::Quests, Feature::Teams], 26_000),
+            cand("OneBlock", &[Feature::PerPlayer, Feature::Teams], 258_000),
+        ],
+        notes: vec![],
+    };
+    dlg.community.special = Some(Special::OneBlock);
+    h.app.servers_ui.new_dialog = Some(dlg);
+    // the window starts its searches: offline here, they say so
+    h.step(Vec::new());
+    h.run_until(|app| {
+        let st = &app.servers_ui.new_dialog.as_ref().unwrap().community;
+        st.found.is_some() && st.avail.values().all(|a| a.is_some())
+    });
+    h.step(Vec::new());
+    let offline = h.labels();
+    assert!(
+        offline.iter().any(|l| l.contains("needs the internet") && l.contains("nothing was set up")),
+        "{offline:?}"
+    );
+    // what an online search found
+    {
+        let st = &mut h.app.servers_ui.new_dialog.as_mut().unwrap().community;
+        st.found = Some(Ok(found));
+        st.avail.insert(Special::OneBlock, Some(Ok(2)));
+        st.avail.insert(Special::Bingo, Some(Err("Nothing for Minecraft 1.21.4 as a plugin".into())));
+    }
+    h.step(Vec::new());
+    h.step(Vec::new());
+    let labels = h.labels();
+    assert!(labels.iter().any(|l| l == "★ Best match:"), "{labels:?}");
+    assert!(labels.iter().any(|l| l == "OneBlock (AOneBlock)"));
+    assert!(labels.iter().any(|l| l == "Why: islands or worlds per player, phases or progression, quests or challenges, teams"), "{labels:?}");
+    assert!(labels.iter().any(|l| l == "Other results"));
+    assert!(labels.iter().any(|l| l == "Nothing for Minecraft 1.21.4 as a plugin"), "greyed with the reason");
+    assert!(labels.iter().any(|l| l.starts_with("by tastybento")));
+    // pick the other result
+    // scroll down to the results and pick the other one by its name (the
+    // lowest "OneBlock" on screen: the card above has the same name)
+    let centre = h.find("Pick a game mode")[0].center_bottom() + egui::vec2(0.0, 120.0);
+    for _ in 0..6 {
+        h.step(vec![
+            egui::Event::PointerMoved(centre),
+            egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -200.0), modifiers: egui::Modifiers::NONE },
+        ]);
+    }
+    h.step(Vec::new());
+    let other = h.find("OneBlock").into_iter().max_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
+    h.click_at(other.center());
+    h.step(Vec::new());
+    let st = &h.app.servers_ui.new_dialog.as_ref().unwrap().community;
+    assert_eq!(st.candidate().unwrap().title, "OneBlock");
+    assert!(st.problem(Some(&t), "1.21.4", false).is_none());
+    // the plain modes aren't picked while a community mode is
+    assert!(labels.iter().any(|l| l == "Community modes"));
 }

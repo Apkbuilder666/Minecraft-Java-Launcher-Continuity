@@ -7,6 +7,7 @@
 use eframe::egui::{self, RichText, Ui};
 use mclaunch_core::manifest::VersionType;
 use mclaunch_loaders::{LoaderVersion, Loaders};
+use mclaunch_loaders::community::{self, Special, Target};
 use mclaunch_server::presets::{self, GameMode};
 use mclaunch_server::{ServerConfig, ServerKind, ServerProperties};
 
@@ -18,6 +19,7 @@ use crate::widgets;
 /// Guided steps.
 const STEPS: [&str; 4] = ["Software and version", "Game mode", "Players", "Name and start"];
 
+#[derive(Clone)]
 pub struct NewServerDialog {
     pub advanced: bool,
     pub step: usize,
@@ -29,6 +31,8 @@ pub struct NewServerDialog {
     pub versions: Option<Result<Vec<LoaderVersion>, String>>,
     pub loader_version: Option<String>,
     pub mode: GameMode,
+    /// A community mode (OneBlock, Skyblock, …) instead of `mode`.
+    pub community: crate::views::community::CommunityState,
     /// Every `server.properties` setting (the mode's are applied on top).
     pub props: ServerProperties,
     pub jvm_args: String,
@@ -51,6 +55,7 @@ impl NewServerDialog {
             versions: None,
             loader_version: None,
             mode: GameMode::Survival,
+            community: Default::default(),
             props: {
                 // Minecraft's own defaults for what the advanced form shows
                 let mut p = ServerProperties::with_defaults();
@@ -77,10 +82,14 @@ impl NewServerDialog {
             start_after: true,
             error: None,
         };
+        if let Ok(mc) = std::env::var("MCLAUNCH_NEW_SERVER_MC") {
+            d.mc = mc;
+        }
         if let Ok(m) = std::env::var("MCLAUNCH_NEW_SERVER_MODE") {
             if let Some(g) = GameMode::ALL.iter().find(|g| g.label().eq_ignore_ascii_case(&m)) {
                 d.mode = *g;
             }
+            d.community.special = Special::ALL.iter().copied().find(|s| s.label().eq_ignore_ascii_case(&m));
         }
         d
     }
@@ -91,6 +100,11 @@ impl NewServerDialog {
         presets::apply(&mut p, self.mode, release_time);
         p
     }
+}
+
+/// What a community mode is set up as on this server software.
+pub fn target(kind: ServerKind) -> Option<Target> {
+    Target::for_server(kind.label())
 }
 
 pub fn unique_name(app: &McApp, base: &str) -> String {
@@ -222,6 +236,9 @@ fn problem(app: &McApp, dlg: &NewServerDialog, release: &str) -> Option<String> 
     if dlg.kind.needs_loader_version() && dlg.loader_version.is_none() {
         return Some(format!("Choose a {} version", dlg.kind.label()));
     }
+    if dlg.community.special.is_some() {
+        return dlg.community.problem(target(dlg.kind).as_ref(), &dlg.mc, app.config.offline_mode);
+    }
     if let Err(e) = dlg.mode.available(release) {
         return Some(e);
     }
@@ -235,6 +252,11 @@ pub fn window(app: &mut McApp, ctx: &egui::Context) {
     let pal = app.pal;
     poll_versions(app, &mut dlg);
     let release = setup::release_time(app, &dlg.mc);
+    // the dialog is out of the app while drawn: put it back for the poll
+    let (t, mc) = (target(dlg.kind), dlg.mc.clone());
+    app.servers_ui.new_dialog = Some(dlg);
+    crate::views::community::poll(app, crate::views::community::Which::Server, t, &mc);
+    let Some(mut dlg) = app.servers_ui.new_dialog.take() else { return };
     let mut open = true;
     let mut create = false;
     egui::Window::new("New server")
@@ -273,6 +295,9 @@ pub fn window(app: &mut McApp, ctx: &egui::Context) {
                         0 if dlg.kind.needs_loader_version() && dlg.loader_version.is_none() => {
                             Some(format!("Wait for the {} versions, or pick one", dlg.kind.label()))
                         }
+                        1 if dlg.community.special.is_some() => {
+                            dlg.community.problem(target(dlg.kind).as_ref(), &dlg.mc, app.config.offline_mode)
+                        }
                         1 => dlg.mode.available(&release).err(),
                         _ => None,
                     };
@@ -289,7 +314,11 @@ pub fn window(app: &mut McApp, ctx: &egui::Context) {
             app.servers_ui.new_dialog = Some(dlg);
             return;
         }
-        match create_server(app, &dlg, &release) {
+        if dlg.community.special.is_some() {
+            create_community_server(app, dlg, release);
+            return;
+        }
+        match create_server(app, &dlg, &release, None) {
             Ok(()) => return,
             Err(e) => dlg.error = Some(e),
         }
@@ -328,12 +357,20 @@ fn guided(app: &mut McApp, ui: &mut Ui, dlg: &mut NewServerDialog, release: &str
             });
         }
         1 => {
-            setup::step_header(ui, &pal, 1, STEPS.len(), "Pick a game mode", "How the world starts and plays. OneBlock, Skyblock and Void need Minecraft 1.20 or newer.");
-            let mut sel = Some(dlg.mode);
-            setup::mode_cards(ui, &pal, &mut sel, release, None, 3);
-            if let Some(m) = sel {
-                dlg.mode = m;
-            }
+            setup::step_header(ui, &pal, 1, STEPS.len(), "Pick a game mode", "How the world starts and plays.");
+            egui::ScrollArea::vertical().id_salt("server_modes").max_height(420.0).show(ui, |ui| {
+                let mut sel = Some(dlg.mode);
+                if setup::mode_cards(ui, &pal, &mut sel, release, None, 3, dlg.community.special.is_none()) {
+                    if let Some(m) = sel {
+                        dlg.mode = m;
+                    }
+                    dlg.community.special = None;
+                }
+                ui.add_space(4.0);
+                let t = target(dlg.kind);
+                crate::views::community::mode_cards(ui, &pal, &mut dlg.community, t.as_ref(), true, 3);
+                crate::views::community::chosen_panel(ui, &pal, &mut dlg.community, t.as_ref(), &dlg.mc, true, app.config.offline_mode);
+            });
         }
         2 => {
             setup::step_header(ui, &pal, 2, STEPS.len(), "Who plays?", "");
@@ -396,7 +433,10 @@ fn guided(app: &mut McApp, ui: &mut Ui, dlg: &mut NewServerDialog, release: &str
                 ui.set_width(ui.available_width());
                 let loader = dlg.loader_version.as_deref().map(|v| format!(" ({v})")).unwrap_or_default();
                 ui.label(format!("{} {} {}{loader}", kind_icon(dlg.kind), dlg.kind.label(), dlg.mc));
-                ui.label(format!("{} {}", dlg.mode.icon(), dlg.mode.label()));
+                match (dlg.community.special, dlg.community.candidate()) {
+                    (Some(m), Some(c)) => ui.label(format!("{} {} with {} {}", m.icon(), m.label(), c.title, c.version.as_ref().map(|v| v.file.version.as_str()).unwrap_or(""))),
+                    _ => ui.label(format!("{} {}", dlg.mode.icon(), dlg.mode.label())),
+                };
                 ui.label(format!(
                     "👥 up to {} players · PvP {} · whitelist {}",
                     dlg.props.get("max-players").unwrap_or("10"),
@@ -452,9 +492,35 @@ fn advanced(app: &mut McApp, ui: &mut Ui, dlg: &mut NewServerDialog, release: &s
         widgets::section(ui, &pal, "World", "");
         egui::Grid::new("adv_world").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
             ui.label("Game mode");
+            let selected = match dlg.community.special {
+                Some(s) => format!("{} {} (community)", s.icon(), s.label()),
+                None => format!("{} {}", dlg.mode.icon(), dlg.mode.label()),
+            };
+            let t = target(dlg.kind);
             egui::ComboBox::from_id_salt("adv_mode")
-                .selected_text(format!("{} {}", dlg.mode.icon(), dlg.mode.label()))
+                .selected_text(selected)
+                .height(420.0)
                 .show_ui(ui, |ui| {
+                    ui.label(widgets::dim("Community modes (experimental)", &pal));
+                    for sp in Special::ALL {
+                        let why = match (t.as_ref(), dlg.community.avail.get(&sp)) {
+                            (None, _) => Some("Not for this server software".to_string()),
+                            (_, Some(Some(Ok(_)))) => None,
+                            (_, Some(Some(Err(e)))) => Some(e.clone()),
+                            _ => Some("Checking Modrinth…".to_string()),
+                        };
+                        let r = ui.add_enabled(
+                            why.is_none(),
+                            egui::SelectableLabel::new(dlg.community.special == Some(sp), format!("{} {}", sp.icon(), sp.label())),
+                        );
+                        let r = r.on_hover_text(sp.description());
+                        if let Some(w) = why {
+                            r.on_disabled_hover_text(w);
+                        } else if r.clicked() {
+                            dlg.community.special = Some(sp);
+                        }
+                    }
+                    ui.separator();
                     for m in GameMode::ALL {
                         let why = m.available(release).err();
                         let r = ui.add_enabled(why.is_none(), egui::SelectableLabel::new(dlg.mode == m, format!("{} {}", m.icon(), m.label())));
@@ -463,10 +529,19 @@ fn advanced(app: &mut McApp, ui: &mut Ui, dlg: &mut NewServerDialog, release: &s
                             r.on_disabled_hover_text(w);
                         } else if r.clicked() {
                             dlg.mode = m;
+                            dlg.community.special = None;
                         }
                     }
                 });
             ui.end_row();
+            if dlg.community.special.is_some() {
+                ui.label("");
+                ui.vertical(|ui| {
+                    let t = target(dlg.kind);
+                    crate::views::community::chosen_panel(ui, &pal, &mut dlg.community, t.as_ref(), &dlg.mc, true, app.config.offline_mode);
+                });
+                ui.end_row();
+            }
             text_prop(ui, &mut dlg.props, "level-name", "World folder");
             text_prop(ui, &mut dlg.props, "level-seed", "Seed (empty: random)");
             if !matches!(dlg.mode, GameMode::Superflat | GameMode::Amplified | GameMode::LargeBiomes) && !dlg.mode.uses_datapack() {
@@ -510,7 +585,12 @@ fn advanced(app: &mut McApp, ui: &mut Ui, dlg: &mut NewServerDialog, release: &s
 
 /// Save the new server, write its settings (and the game mode's data pack)
 /// and install it.
-fn create_server(app: &mut McApp, dlg: &NewServerDialog, release: &str) -> Result<(), String> {
+fn create_server(
+    app: &mut McApp,
+    dlg: &NewServerDialog,
+    release: &str,
+    staged: Option<&community::Staged>,
+) -> Result<(), String> {
     let cfg = ServerConfig {
         name: dlg.name.trim().to_string(),
         kind: dlg.kind,
@@ -526,7 +606,17 @@ fn create_server(app: &mut McApp, dlg: &NewServerDialog, release: &str) -> Resul
     let props = dlg.final_props(release);
     mclaunch_server::write_properties(&svc.safe, &dir, &props).map_err(|e| e.to_string())?;
     let level = props.get("level-name").map(str::trim).filter(|l| !l.is_empty()).unwrap_or("world").to_string();
-    presets::write_datapack(&svc.safe, &dir.join(&level), dlg.mode, release).map_err(|e| e.to_string())?;
+    if staged.is_none() {
+        presets::write_datapack(&svc.safe, &dir.join(&level), dlg.mode, release).map_err(|e| e.to_string())?;
+    }
+    // the community mode's plugins, mods or data packs (data packs before
+    // the world is first made)
+    if let Some(st) = staged {
+        let added = community::apply(&svc.safe, &dir, &level, st).map_err(|e| e.to_string())?;
+        if !added.is_empty() {
+            app.toast(crate::app::ToastKind::Success, format!("Installed {}", added.join(", ")));
+        }
+    }
     if dlg.eula {
         mclaunch_server::set_eula(&svc.safe, &dir, true).map_err(|e| e.to_string())?;
     }
@@ -537,4 +627,70 @@ fn create_server(app: &mut McApp, dlg: &NewServerDialog, release: &str) -> Resul
     }
     app.install_server(cfg, true);
     Ok(())
+}
+
+/// A server with a community mode: download and check everything first
+/// (nothing is created if that fails), then make the server.
+fn create_community_server(app: &mut McApp, dlg: NewServerDialog, release: String) {
+    let (Some(mode), Some(cand), Some(t)) = (dlg.community.special, dlg.community.candidate().cloned(), target(dlg.kind)) else {
+        return;
+    };
+    let key = app.config.curseforge_key();
+    let mc = dlg.mc.clone();
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let staging = app.services().paths.cache_dir().join("community-staging").join(format!("{:x}", nanos & 0xffff_ffff));
+    let label = format!("Setting up {} with {}", mode.label(), cand.title);
+    app.backend.job(label, move |j| async move {
+        let l = Loaders::new(j.services.installer());
+        let res = community::stage(&l, key.as_deref(), mode, &cand, &t, &mc, &staging, &j.progress).await;
+        match res {
+            Err(e) => {
+                let _ = j.services.safe.remove_dir_all(&staging);
+                let msg = format!("Nothing was set up: {e}");
+                let back = msg.clone();
+                j.backend.apply(move |app| {
+                    let mut d = dlg;
+                    d.error = Some(back);
+                    app.servers_ui.new_dialog = Some(d);
+                });
+                anyhow::bail!("{msg}")
+            }
+            Ok(staged) => Ok(crate::backend::JobDone::quiet().then(move |app| {
+                let res = create_server(app, &dlg, &release, Some(&staged));
+                let _ = app.services().safe.remove_dir_all(&staging);
+                match res {
+                    Ok(()) => {
+                        if dlg.community.client_instance && !staged.client_mods.is_empty() {
+                            client_instance(app, &dlg, &staged);
+                        }
+                    }
+                    Err(e) => {
+                        let mut d = dlg;
+                        d.error = Some(e);
+                        app.servers_ui.new_dialog = Some(d);
+                    }
+                }
+            })),
+        }
+    });
+}
+
+/// A new instance with the server's loader and the mods players need.
+fn client_instance(app: &mut McApp, dlg: &NewServerDialog, staged: &community::Staged) {
+    let software = match dlg.kind {
+        ServerKind::Fabric => mclaunch_loaders::Software::Fabric,
+        ServerKind::Forge => mclaunch_loaders::Software::Forge,
+        ServerKind::NeoForge => mclaunch_loaders::Software::NeoForge,
+        _ => return,
+    };
+    let name = mclaunch_core::instance::unique_name(&app.services().paths, &format!("{} (client)", dlg.name.trim()));
+    let mut cfg = mclaunch_core::InstanceConfig::new(&name, &dlg.mc, app.config.default_ram_mb);
+    cfg.icon = "🌍".into();
+    let st = crate::views::instance_new::NewSetup {
+        loader: Some(software),
+        loader_version: dlg.loader_version.clone(),
+        extra_mods: staged.client_mods.clone(),
+        ..Default::default()
+    };
+    app.create_instance_with_setup(cfg, st);
 }

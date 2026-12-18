@@ -1,7 +1,8 @@
 //! Game modes for new worlds (servers and new instances): plain settings
 //! (Survival, Creative, Hardcore, Peaceful), world types (Superflat,
 //! Amplified, Large biomes) and void worlds built by a small data pack the
-//! launcher writes (Void, OneBlock, Skyblock).
+//! launcher writes (Void). OneBlock, Skyblock and the other community modes
+//! use content from Modrinth/CurseForge (`mclaunch_loaders::community`).
 //!
 //! The data pack (`world/datapacks/mclaunch-<mode>/`) works from Minecraft
 //! 1.20 to the newest versions: its `pack.mcmeta` carries every format field
@@ -38,18 +39,14 @@ pub enum GameMode {
     Amplified,
     LargeBiomes,
     Void,
-    OneBlock,
-    Skyblock,
 }
 
 impl GameMode {
-    pub const ALL: [GameMode; 10] = [
+    pub const ALL: [GameMode; 8] = [
         GameMode::Survival,
         GameMode::Creative,
         GameMode::Hardcore,
         GameMode::Peaceful,
-        GameMode::OneBlock,
-        GameMode::Skyblock,
         GameMode::Void,
         GameMode::Superflat,
         GameMode::Amplified,
@@ -66,8 +63,6 @@ impl GameMode {
             GameMode::Amplified => "Amplified",
             GameMode::LargeBiomes => "Large biomes",
             GameMode::Void => "Void",
-            GameMode::OneBlock => "OneBlock",
-            GameMode::Skyblock => "Skyblock",
         }
     }
 
@@ -81,8 +76,6 @@ impl GameMode {
             GameMode::Amplified => "🗻",
             GameMode::LargeBiomes => "🗺",
             GameMode::Void => "⬛",
-            GameMode::OneBlock => "🔳",
-            GameMode::Skyblock => "☁",
         }
     }
 
@@ -96,23 +89,19 @@ impl GameMode {
             GameMode::Amplified => "Huge mountains and deep valleys (needs a strong computer).",
             GameMode::LargeBiomes => "Biomes sixteen times bigger than normal.",
             GameMode::Void => "Nothing but a small stone platform in the void.",
-            GameMode::OneBlock => {
-                "Stand on a single block that grows back as something new each time you break it: plains, caves, snow, ocean, Nether, End, with mobs and loot chests."
-            }
-            GameMode::Skyblock => "A tiny island in the sky with a tree and a chest: make everything from that.",
         }
     }
 
     /// Built by the launcher's data pack (void worlds).
     pub fn uses_datapack(self) -> bool {
-        matches!(self, GameMode::Void | GameMode::OneBlock | GameMode::Skyblock)
+        matches!(self, GameMode::Void)
     }
 
     /// Can a world of this Minecraft version (by its release time) use it?
     pub fn available(self, release_time: &str) -> std::result::Result<(), String> {
         let day = release_time.get(..10).unwrap_or(release_time);
         let from = match self {
-            GameMode::Void | GameMode::OneBlock | GameMode::Skyblock => ("1.20", DATAPACK_FROM),
+            GameMode::Void => ("1.20", DATAPACK_FROM),
             GameMode::Amplified => ("1.7.2", "2013-10-25"),
             GameMode::LargeBiomes => ("1.3", "2012-08-01"),
             GameMode::Superflat => ("1.1", "2012-01-12"),
@@ -151,9 +140,9 @@ pub fn apply(props: &mut ServerProperties, mode: GameMode, release_time: &str) {
         GameMode::Superflat => props.set("level-type", &level_type("flat", "flat")),
         GameMode::Amplified => props.set("level-type", &level_type("amplified", "amplified")),
         GameMode::LargeBiomes => props.set("level-type", &level_type("large_biomes", "largeBiomes")),
-        GameMode::Void | GameMode::OneBlock | GameMode::Skyblock => {
+        GameMode::Void => {
             // nothing but air; the data pack builds the start
-            let biome = if mode == GameMode::Void { "minecraft:the_void" } else { "minecraft:plains" };
+            let biome = "minecraft:the_void";
             props.set("level-type", "minecraft:flat");
             props.set(
                 "generator-settings",
@@ -167,52 +156,6 @@ pub fn apply(props: &mut ServerProperties, mode: GameMode, release_time: &str) {
 }
 
 // ------------------------------------------------------------- data pack
-
-const PLAINS: &[&str] = &[
-    "grass_block", "grass_block", "dirt", "dirt", "oak_log", "oak_log", "birch_log", "oak_leaves", "stone", "cobblestone",
-    "sand", "gravel", "coal_ore", "clay", "pumpkin", "melon", "moss_block", "hay_block",
-];
-const UNDERGROUND: &[&str] = &[
-    "stone", "stone", "cobblestone", "andesite", "granite", "diorite", "coal_ore", "coal_ore", "iron_ore", "iron_ore",
-    "copper_ore", "gold_ore", "redstone_ore", "lapis_ore", "deepslate", "tuff", "gravel", "diamond_ore",
-];
-const SNOW: &[&str] = &[
-    "snow_block", "snow_block", "ice", "packed_ice", "spruce_log", "spruce_log", "spruce_leaves", "stone", "coal_ore",
-    "iron_ore", "powder_snow", "blue_ice", "emerald_ore", "dirt", "podzol", "calcite", "gravel", "spruce_planks",
-];
-const OCEAN: &[&str] = &[
-    "sand", "sand", "sandstone", "clay", "gravel", "prismarine", "prismarine_bricks", "dark_prismarine", "sea_lantern",
-    "sponge", "dirt", "red_sand", "cactus", "dried_kelp_block", "dead_tube_coral_block", "magma_block", "tube_coral_block",
-    "obsidian",
-];
-const NETHER: &[&str] = &[
-    "netherrack", "netherrack", "netherrack", "nether_quartz_ore", "nether_gold_ore", "soul_sand", "soul_soil", "glowstone",
-    "magma_block", "blackstone", "basalt", "crimson_nylium", "warped_nylium", "crimson_stem", "warped_stem", "obsidian",
-    "gilded_blackstone", "ancient_debris",
-];
-const END: &[&str] = &[
-    "end_stone", "end_stone", "end_stone", "end_stone_bricks", "obsidian", "obsidian", "purpur_block", "purpur_pillar",
-    "crying_obsidian", "end_stone", "chorus_flower", "end_stone_bricks", "purpur_block", "end_stone", "obsidian",
-    "end_stone", "quartz_block", "end_stone",
-];
-
-/// A OneBlock phase: name, from which block count, its blocks, its mobs,
-/// its chests' loot table.
-type Phase = (&'static str, u32, &'static [&'static str], &'static [&'static str], &'static str);
-
-/// OneBlock phases.
-const PHASES: &[Phase] = &[
-    ("plains", 0, PLAINS, &["cow", "sheep", "pig", "chicken"], "minecraft:chests/village/village_plains_house"),
-    ("underground", 100, UNDERGROUND, &["zombie", "skeleton", "spider", "creeper"], "minecraft:chests/abandoned_mineshaft"),
-    ("snow", 250, SNOW, &["wolf", "fox", "polar_bear", "rabbit"], "minecraft:chests/igloo_chest"),
-    ("ocean", 400, OCEAN, &["turtle", "cod", "drowned", "squid"], "minecraft:chests/buried_treasure"),
-    ("nether", 550, NETHER, &["blaze", "piglin", "magma_cube", "blaze"], "minecraft:chests/nether_bridge"),
-    ("end", 750, END, &["enderman", "endermite", "enderman", "shulker"], "minecraft:chests/end_city_treasure"),
-];
-/// After this many blocks the phases start again.
-const CYCLE: u32 = 1000;
-/// Picks per phase: the blocks, a chest and a mob.
-const PICKS: usize = 20;
 
 /// The data pack's files for a game mode (`(path, contents)`), for the
 /// Minecraft version released at `release_time`. Empty when the mode needs
@@ -228,101 +171,10 @@ pub fn datapack_files(mode: GameMode, release_time: &str) -> Vec<(String, String
     // in this version
     let radius = if !day.is_empty() && day >= RESPAWN_RADIUS_FROM { "respawn_radius" } else { "spawnRadius" };
     functions.push(("rules", format!("gamerule {radius} 0\n")));
-    let mut tick = String::from("execute unless score #setup mclaunch matches 1 if loaded 0 64 0 run function mclaunch:setup\n");
-    let setup = match mode {
-        GameMode::Void => "setworldspawn 0 64 0\nfill -1 63 -1 1 63 1 minecraft:stone\nforceload remove 0 0\n".to_string(),
-        GameMode::Skyblock => {
-            let mut s = String::from(
-                "setworldspawn 1 64 1\n\
-                 fill 0 60 0 2 62 5 minecraft:dirt\n\
-                 fill 0 63 0 2 63 5 minecraft:grass_block\n\
-                 fill 3 60 0 5 62 2 minecraft:dirt\n\
-                 fill 3 63 0 5 63 2 minecraft:grass_block\n\
-                 setblock 1 60 1 minecraft:bedrock\n\
-                 place feature minecraft:oak 4 64 1\n\
-                 setblock 1 64 5 minecraft:chest\n",
-            );
-            let items = [
-                ("lava_bucket", 1),
-                ("ice", 2),
-                ("oak_sapling", 2),
-                ("melon_slice", 1),
-                ("pumpkin_seeds", 1),
-                ("sugar_cane", 1),
-                ("cactus", 1),
-                ("red_mushroom", 1),
-                ("brown_mushroom", 1),
-                ("bone_meal", 4),
-                ("bread", 4),
-            ];
-            for (slot, (item, count)) in items.iter().enumerate() {
-                s.push_str(&format!("item replace block 1 64 5 container.{slot} with minecraft:{item} {count}\n"));
-            }
-            s.push_str("forceload remove 0 0\n");
-            s
-        }
-        _ => {
-            // OneBlock: the block, a barrier under it (gravity blocks and
-            // players don't fall into the void), and the random generator
-            tick.push_str("execute if score #setup mclaunch matches 1 if block 0 64 0 minecraft:air run function mclaunch:next\n");
-            "setworldspawn 0 65 0\n\
-             setblock 0 63 0 minecraft:barrier\n\
-             setblock 0 64 0 minecraft:grass_block\n\
-             scoreboard players set #count mclaunch 0\n\
-             scoreboard players set #r mclaunch 20250917\n\
-             scoreboard players set #a mclaunch 1664525\n\
-             scoreboard players set #c mclaunch 1013904223\n\
-             scoreboard players set #k mclaunch 65536\n"
-                .to_string()
-                + &format!("scoreboard players set #n mclaunch {PICKS}\n")
-        }
-    };
-    let setup = format!("{setup}scoreboard players set #setup mclaunch 1\n");
+    let tick = String::from("execute unless score #setup mclaunch matches 1 if loaded 0 64 0 run function mclaunch:setup\n");
+    let setup = "setworldspawn 0 64 0\nfill -1 63 -1 1 63 1 minecraft:stone\nforceload remove 0 0\nscoreboard players set #setup mclaunch 1\n".to_string();
     functions.push(("tick", tick));
     functions.push(("setup", setup));
-    let mut extra: Vec<(String, String)> = Vec::new();
-    if mode == GameMode::OneBlock {
-        let mut next = String::from(
-            "scoreboard players add #count mclaunch 1\n\
-             scoreboard players operation #r mclaunch *= #a mclaunch\n\
-             scoreboard players operation #r mclaunch += #c mclaunch\n\
-             scoreboard players operation #pick mclaunch = #r mclaunch\n\
-             scoreboard players operation #pick mclaunch /= #k mclaunch\n\
-             scoreboard players operation #pick mclaunch %= #n mclaunch\n\
-             execute if score #pick mclaunch matches ..-1 run scoreboard players operation #pick mclaunch += #n mclaunch\n",
-        );
-        next.push_str(&format!(
-            "execute if score #count mclaunch matches {CYCLE}.. run scoreboard players set #count mclaunch 0\n"
-        ));
-        for (i, (name, from, ..)) in PHASES.iter().enumerate() {
-            let to = PHASES.get(i + 1).map(|p| p.1 - 1).unwrap_or(CYCLE - 1);
-            next.push_str(&format!("execute if score #count mclaunch matches {from}..{to} run function mclaunch:phase/{name}\n"));
-        }
-        extra.push(("next".into(), next));
-        for (name, _, blocks, mobs, loot) in PHASES {
-            let mut f = String::new();
-            for (k, b) in blocks.iter().enumerate() {
-                f.push_str(&format!("execute if score #pick mclaunch matches {k} run setblock 0 64 0 minecraft:{b}\n"));
-            }
-            let chest = blocks.len();
-            f.push_str(&format!("execute if score #pick mclaunch matches {chest} run function mclaunch:chest/{name}\n"));
-            f.push_str(&format!("execute if score #pick mclaunch matches {} run function mclaunch:mob/{name}\n", chest + 1));
-            extra.push((format!("phase/{name}"), f));
-            extra.push((
-                format!("chest/{name}"),
-                format!("setblock 0 64 0 minecraft:chest\nloot insert 0 64 0 loot {loot}\n"),
-            ));
-            // a mob on a block of this phase: which one by the counter
-            let mut m = format!("setblock 0 64 0 minecraft:{}\n", blocks[0]);
-            m.push_str("scoreboard players operation #mob mclaunch = #count mclaunch\n");
-            m.push_str(&format!("scoreboard players set #m mclaunch {}\n", mobs.len()));
-            m.push_str("scoreboard players operation #mob mclaunch %= #m mclaunch\n");
-            for (k, mob) in mobs.iter().enumerate() {
-                m.push_str(&format!("execute if score #mob mclaunch matches {k} run summon minecraft:{mob} 0 65 0\n"));
-            }
-            extra.push((format!("mob/{name}"), m));
-        }
-    }
     let mut files = Vec::new();
     let mcmeta = serde_json::json!({
         "pack": {
@@ -338,9 +190,6 @@ pub fn datapack_files(mode: GameMode, release_time: &str) -> Vec<(String, String
     // the folder names changed in 1.21 (function, tags/function): both
     for dir in ["function", "functions"] {
         for (name, body) in &functions {
-            files.push((format!("data/mclaunch/{dir}/{name}.mcfunction"), body.clone()));
-        }
-        for (name, body) in &extra {
             files.push((format!("data/mclaunch/{dir}/{name}.mcfunction"), body.clone()));
         }
         files.push((
@@ -399,45 +248,38 @@ mod tests {
         apply(&mut p, GameMode::LargeBiomes, V1_18_2);
         assert_eq!(p.get("level-type"), Some("largeBiomes"), "old names before 1.19");
         let mut p = ServerProperties::with_defaults();
-        apply(&mut p, GameMode::OneBlock, V1_20_1);
+        apply(&mut p, GameMode::Void, V1_20_1);
         assert_eq!(p.get("level-type"), Some("minecraft:flat"));
         assert_eq!(p.get("spawn-protection"), Some("0"));
-        assert!(p.get("generator-settings").unwrap().contains("minecraft:air"));
-        assert!(p.to_text().contains(r#"generator-settings={"layers":[{"block":"minecraft:air","height":1}],"biome":"minecraft:plains"}"#));
+        assert!(p.to_text().contains(r#"generator-settings={"layers":[{"block":"minecraft:air","height":1}],"biome":"minecraft:the_void"}"#));
     }
 
     #[test]
     fn availability_by_version() {
-        assert!(GameMode::OneBlock.available(V1_20_1).is_ok());
-        assert_eq!(GameMode::OneBlock.available(V1_18_2).unwrap_err(), "OneBlock needs Minecraft 1.20 or newer");
+        assert!(GameMode::Void.available(V1_20_1).is_ok());
+        assert_eq!(GameMode::Void.available(V1_18_2).unwrap_err(), "Void needs Minecraft 1.20 or newer");
         assert!(GameMode::Survival.available("2010-01-01").is_ok());
         assert!(GameMode::Amplified.available("2013-09-01").is_err());
+        // the built-in OneBlock and Skyblock are gone: those are community modes now
+        assert!(!GameMode::ALL.iter().any(|m| m.label() == "OneBlock" || m.label() == "Skyblock"));
     }
 
     #[test]
     fn datapack_has_every_format_field_and_both_folder_layouts() {
-        let files = datapack_files(GameMode::OneBlock, V1_20_1);
+        let files = datapack_files(GameMode::Void, V1_20_1);
         let get = |p: &str| files.iter().find(|(n, _)| n == p).map(|(_, b)| b.clone());
         let meta: serde_json::Value = serde_json::from_str(&get("pack.mcmeta").unwrap()).unwrap();
         assert_eq!(meta["pack"]["pack_format"], 15);
         assert_eq!(meta["pack"]["min_format"], 15);
         assert_eq!(meta["pack"]["supported_formats"][0], 15);
         for dir in ["function", "functions"] {
-            assert!(get(&format!("data/mclaunch/{dir}/tick.mcfunction")).unwrap().contains("function mclaunch:next"));
-            assert!(get(&format!("data/mclaunch/{dir}/phase/nether.mcfunction")).is_some());
+            assert!(get(&format!("data/mclaunch/{dir}/setup.mcfunction")).unwrap().contains("fill -1 63 -1 1 63 1 minecraft:stone"));
             assert!(get(&format!("data/minecraft/tags/{dir}/load.json")).unwrap().contains("mclaunch:load"));
         }
         assert_eq!(get("data/mclaunch/function/rules.mcfunction").unwrap(), "gamerule spawnRadius 0\n");
-        let new = datapack_files(GameMode::OneBlock, V1_21_11);
+        let new = datapack_files(GameMode::Void, V1_21_11);
         assert!(new.iter().any(|(n, b)| n == "data/mclaunch/function/rules.mcfunction" && b == "gamerule respawn_radius 0\n"));
-        // every pick of every phase places something
-        let plains = get("data/mclaunch/function/phase/plains.mcfunction").unwrap();
-        for k in 0..PICKS {
-            assert!(plains.contains(&format!("matches {k} run")), "pick {k}");
-        }
         assert!(datapack_files(GameMode::Survival, V1_20_1).is_empty());
-        let sky = datapack_files(GameMode::Skyblock, V1_20_1);
-        assert!(sky.iter().any(|(n, b)| n.ends_with("setup.mcfunction") && b.contains("lava_bucket")));
     }
 
     #[test]
@@ -445,9 +287,9 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let safe = SafePath::new(d.path()).unwrap();
         let world = safe.root().join("servers/S/world");
-        assert_eq!(write_datapack(&safe, &world, GameMode::OneBlock, V1_20_1).unwrap().as_deref(), Some("mclaunch-oneblock"));
-        assert!(world.join("datapacks/mclaunch-oneblock/pack.mcmeta").is_file());
-        assert!(write_datapack(&safe, &world, GameMode::OneBlock, V1_20_1).is_err(), "never overwritten");
+        assert_eq!(write_datapack(&safe, &world, GameMode::Void, V1_20_1).unwrap().as_deref(), Some("mclaunch-void"));
+        assert!(world.join("datapacks/mclaunch-void/pack.mcmeta").is_file());
+        assert!(write_datapack(&safe, &world, GameMode::Void, V1_20_1).is_err(), "never overwritten");
         assert_eq!(write_datapack(&safe, &world, GameMode::Creative, V1_20_1).unwrap(), None);
     }
 }

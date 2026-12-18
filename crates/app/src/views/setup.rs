@@ -78,7 +78,19 @@ pub fn card(ui: &mut Ui, pal: &Palette, width: f32, icon: &str, title: &str, tex
 /// Cards for the game modes, `columns` per row. `release_time` greys out
 /// modes the version can't do. With `none`, a first card "No world" (for
 /// instances) is offered and `None` means it.
-pub fn mode_cards(ui: &mut Ui, pal: &Palette, selected: &mut Option<GameMode>, release_time: &str, none: Option<(&str, &str)>, columns: usize) {
+/// Returns true when a card was clicked. With `active` false (a community
+/// mode is chosen instead), no card is highlighted.
+#[allow(clippy::too_many_arguments)]
+pub fn mode_cards(
+    ui: &mut Ui,
+    pal: &Palette,
+    selected: &mut Option<GameMode>,
+    release_time: &str,
+    none: Option<(&str, &str)>,
+    columns: usize,
+    active: bool,
+) -> bool {
+    let mut clicked = false;
     let width = (ui.available_width() - 8.0 * (columns as f32 - 1.0)) / columns as f32;
     let mut items: Vec<Option<GameMode>> = Vec::new();
     if none.is_some() {
@@ -96,13 +108,15 @@ pub fn mode_cards(ui: &mut Ui, pal: &Palette, selected: &mut Option<GameMode>, r
                     }
                     Some(m) => (m.icon(), m.label().to_string(), m.description().to_string(), m.available(release_time).err()),
                 };
-                if card(ui, pal, width, icon, &title, &text, *selected == *m, why.as_deref()) {
+                if card(ui, pal, width, icon, &title, &text, active && *selected == *m, why.as_deref()) {
                     *selected = *m;
+                    clicked = true;
                 }
             }
         });
         ui.add_space(6.0);
     }
+    clicked
 }
 
 /// "I accept the Minecraft EULA" with a link to it.

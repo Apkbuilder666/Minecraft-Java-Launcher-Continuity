@@ -90,6 +90,11 @@ pub fn load_index(instance_dir: &Path) -> Vec<ModRecord> {
         .unwrap_or_default()
 }
 
+/// Write the launcher's mod records (`mclaunch-mods.json`) of a folder.
+pub fn save_index_pub(safe: &SafePath, instance_dir: &Path, mods: &[ModRecord]) -> Result<()> {
+    save_index(safe, instance_dir, mods)
+}
+
 fn save_index(safe: &SafePath, instance_dir: &Path, mods: &[ModRecord]) -> Result<()> {
     let json = serde_json::to_vec_pretty(&Index {
         mods: mods.to_vec(),

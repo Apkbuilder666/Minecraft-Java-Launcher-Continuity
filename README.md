@@ -150,8 +150,8 @@ themselves while you play.
      Vanilla, Fabric, Quilt, Forge or NeoForge (the recommended loader
      version for that Minecraft is used).
   2. **Start with a world?** No world, or a world made for you in one of the
-     [game modes](#game-modes) (Survival, Creative, Hardcore, OneBlock,
-     Skyblock, …), with its name.
+     [game modes](#game-modes) (Survival, Creative, Hardcore, …, or a
+     community mode such as OneBlock or Skyblock), with its name.
   3. **Name it**: name, icon, memory.
 - **🛠 Advanced**: every setting on one page: version (snapshots, Beta and
   Alpha too), the mod loader **and its exact version**, the starting world
@@ -173,30 +173,70 @@ Servers and new instances can start in a game mode:
 | Hardcore | survival on hard with one life | any |
 | Peaceful | survival without hostile mobs | any |
 | Superflat, Amplified, Large biomes | Minecraft's own world types | 1.1+ / 1.7.2+ / 1.3+ |
-| **OneBlock** | you stand on one block that grows back as something new each time it is broken, in phases (plains, caves, snow, ocean, Nether, End) with mobs and loot chests | 1.20+ |
-| **Skyblock** | a small island in the sky with a tree and a chest (lava, ice, saplings, seeds, …) | 1.20+ |
-| **Void** | a 3×3 stone platform in an empty world | 1.20+ |
+| Void | a 3×3 stone platform in an empty world | 1.20+ |
 
-The first four set `server.properties` (game mode, difficulty, hardcore);
-the world types set `level-type`. OneBlock, Skyblock and Void make an empty
-(air) world and add a small data pack, `datapacks/mclaunch-<mode>/`, that
-builds the start once the spawn chunk is loaded (it force-loads it) and keeps
-new players at the spawn point. One pack works from Minecraft 1.20 to the
-newest versions: its `pack.mcmeta` has every format field, its functions
-are in both the old and the new folder layout, and the spawn radius game
-rule is written by its name in that version (`spawnRadius`, or
-`respawn_radius` from 1.21.11). Spawn protection is off for these modes, so
-the block at spawn can be broken.
+These set `server.properties` (game mode, difficulty, hardcore, `level-type`).
+Void makes an empty (air) world and adds a small data pack,
+`datapacks/mclaunch-void/`, that builds the platform once the spawn chunk is
+loaded and keeps new players at the spawn point. It works from Minecraft 1.20
+to the newest versions: `pack.mcmeta` has every format field, the functions
+are in both the old and the new folder layout, and the spawn radius game rule
+is written by its name in that version (`spawnRadius`, or `respawn_radius`
+from 1.21.11).
 
-For a **new instance**, the world is made by running Minecraft's own server
-of that version once in the background (this needs the Minecraft EULA,
-which the setup asks you to accept). The server stops when the world is
-ready, and the world is copied into the instance's `saves/`; the scratch
-folder is deleted. It plays in singleplayer like any other world.
+### Community modes (experimental)
 
-Tested on real Minecraft 1.20.1, 1.21.11 and 26.4.1 (vanilla) and Paper
-1.21.1: OneBlock's block grows back after it is broken, Skyblock's island
-and chest and Void's platform are there, and no function fails to load.
+**OneBlock, Skyblock, AcidIsland, Lucky Block, Bingo, UHC, Parkour,
+SkyWars, BedWars** (servers only), **Caves only** and **Ocean only** use the
+most complete content the community publishes for them, found live when you
+set up a server or a **new** instance (not modpacks or existing instances):
+
+- **What kind of content** follows what you are making:
+  - Paper, Purpur, Folia or Spigot servers: **plugins**. BentoBox add-ons
+    (AOneBlock, BSkyBlock, AcidIsland, …) go in `plugins/BentoBox/addons/`
+    and BentoBox comes with them.
+  - Fabric, Forge or NeoForge servers and instances: **mods**, with their
+    dependencies resolved like the Mods tab does (also the ones only the
+    jar declares, such as Fabric API). When players need the mod too, the
+    server setup says so and can make a matching client instance with it.
+  - Vanilla servers and instances: **data packs**, put in the world's
+    `datapacks/` before the world is first made.
+- **Only exact matches:** a project is offered only if one of its versions
+  declares exactly that Minecraft version and a matching loader. Each mode
+  card says how many were found, or is greyed out with the reason.
+- **Most complete first:** projects are ranked by the gameplay they describe
+  (islands or worlds per player, phases or progression, quests or
+  challenges, teams, updated in the last six months), then by downloads and
+  the last update. The best match is preselected and shown with its author,
+  downloads, last update, version, a link and why it was chosen; you can
+  pick another result or search by name. Projects that only mention the
+  mode, helpers for it ("… Advancements", "Recipes for …") and Hypixel
+  SkyBlock tools are left out.
+- **Sources:** Modrinth, and CurseForge too with an API key (Settings →
+  Network).
+- **Installed safely:** everything is downloaded from the official source
+  when you create, checked (SHA-1 and SHA-512 from Modrinth, the file
+  fingerprint from CurseForge), kept in `Cached-Downloads/`, and recorded
+  in `mclaunch-community.json` (mods also in `mclaunch-mods.json`, so
+  **Check for updates** knows them). Nothing is ever updated on its own.
+  Plugins' own required dependencies (`depend:` in `plugin.yml`) and
+  Modrinth's required dependencies come along.
+- **All or nothing:** if you're offline, nothing compatible exists, or a
+  download or a required dependency fails, nothing is created, and the
+  setup window comes back with the reason.
+- **New instances:** the world is still made by Minecraft's own server,
+  with the mode's data pack or mods active: a Fabric, Forge or NeoForge
+  server of the instance's loader for mods. (Quilt instances can't use
+  community modes, as there is no Quilt server to make the world.)
+
+Tested on real servers: Paper 1.21.4 with AOneBlock (BentoBox came along as
+its dependency): a player joins, types `/ob` and gets an island; a vanilla
+1.21.1 world made with the top-ranked Modrinth OneBlock data pack, which
+Minecraft reports as enabled; and a Fabric 1.21.1 server with the top-ranked
+Skyblock mod (and Fabric API, which only the jar declares), which starts
+with it, plus a new-instance world made by a Fabric server with it. On
+Modrinth, AOneBlock declares Minecraft 1.20.4 and 1.21.3+, but not 1.21.1, so
+for a 1.21.1 Paper server another OneBlock plugin is picked.
 
 ## Instances: share, import and stats
 
@@ -677,7 +717,8 @@ releases page instead. Offline mode never checks.
   ways to set one up:
   - **✨ Guided**, in four steps: the server software (each explained;
     Paper is recommended) and Minecraft version, a
-    [game mode](#game-modes) (OneBlock, Skyblock, Hardcore, Superflat, …),
+    [game mode](#game-modes) (Hardcore, Superflat, …, or a community mode
+    such as OneBlock or Skyblock),
     who plays (player count, PvP, whitelist, difficulty, the message in the
     server list), then the name, memory and the EULA. **Start the server
     when it's installed** starts it right after.
@@ -796,8 +837,10 @@ cargo test -p mclaunch-loaders -- --ignored live_search_each_kind   # Browse: se
 cargo test -p mclaunch-loaders --lib -- --ignored live_modrinth_details   # Browse: project details
 MCLAUNCH_IT_ROOT=/path/to/root cargo test -p mclaunch -- --ignored apply_with_real_jars   # skin pack vs real jars
 cargo test -p mclaunch-loaders --test mldeps_it -- --ignored   # ModLoader dependency finder on real mods (The Aether, …)
-MCLAUNCH_IT_JAVA25=/path/to/java25 cargo test -p mclaunch-server --test gamemodes_it -- --ignored --nocapture --test-threads=1   # game modes on real Minecraft 1.20.1–26.x and Paper
-cargo test -p mclaunch -- --ignored --nocapture live_new_instance_world   # a new instance with a OneBlock world
+(cd crates/server/tests/bot && npm install)   # the test player for the AOneBlock test (Node.js)
+MCLAUNCH_IT_JAVA25=/path/to/java25 MCLAUNCH_IT_BOT=crates/server/tests/bot cargo test -p mclaunch-server --test gamemodes_it -- --ignored --nocapture --test-threads=1   # game modes on real servers (Void; AOneBlock on Paper with a test player; OneBlock data pack; Skyblock mod on Fabric)
+cargo test -p mclaunch-loaders --test community_it -- --ignored --nocapture   # community modes: what is found and ranked for each target
+cargo test -p mclaunch -- --ignored --nocapture live_new_instance_world   # a new instance with a Void world
 MCLAUNCH_IT_MODLOADER_DIR=/path/with/ModLoader-zips cargo test -p mclaunch-loaders --test jarmods_it -- --ignored --nocapture   # jar mods merged on real Minecraft, then Verify
 cargo test -p mclaunch -- --ignored --nocapture live_server_performance   # real Paper server: TPS, memory, players
 MCLAUNCH_IT_ROOT=/path/to/root MCLAUNCH_IT_MODLOADER="/path/ModLoader 1.5.2.zip" cargo test -p mclaunch-loaders -- --ignored live_install_real_modloader
@@ -832,7 +875,7 @@ MCLAUNCH_IT_ROOT=/path/to/root MCLAUNCH_IT_MODLOADER="/path/ModLoader 1.5.2.zip"
 | `MCLAUNCH_GAME_OPTIONS` | `video`, `controls` or `packs`: open Game options for the selected instance (screenshots) |
 | `MCLAUNCH_POSE` | `walk`, `run`, `wave` or `sit`: start the skin editor in that pose (screenshots) |
 | `MCLAUNCH_START_SERVER` | Name of a server to install (if needed) and start at startup (testing) |
-| `MCLAUNCH_NEW_SERVER` | `guided` or `advanced`: open New server (with `MCLAUNCH_NEW_SERVER_STEP`, `MCLAUNCH_NEW_SERVER_MODE`; screenshots) |
+| `MCLAUNCH_NEW_SERVER` | `guided` or `advanced`: open New server (with `MCLAUNCH_NEW_SERVER_STEP`, `MCLAUNCH_NEW_SERVER_MODE`, `MCLAUNCH_NEW_SERVER_MC`; screenshots) |
 | `MCLAUNCH_NEW_INSTANCE` | `guided` or `advanced`: open New instance (with `MCLAUNCH_NEW_INSTANCE_STEP`, `MCLAUNCH_NEW_INSTANCE_MODE`; screenshots) |
 | `MCLAUNCH_MLDEPS_SCAN` | `1`: run the ModLoader dependency finder when the Mods tab opens (screenshots) |
 

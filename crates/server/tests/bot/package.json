@@ -1,0 +1,8 @@
+{
+  "name": "mclaunch-test-player",
+  "private": true,
+  "description": "A test player for the live server tests (npm install, then MCLAUNCH_IT_BOT=crates/server/tests/bot).",
+  "dependencies": {
+    "mineflayer": "^4.39.1"
+  }
+}

@@ -4,6 +4,7 @@
 //! Everything fetched from the network is cached under `loaders/` so a
 //! reinstall, or browsing the compatibility matrix, works offline.
 
+pub mod community;
 pub mod content;
 pub mod details;
 pub mod forge;

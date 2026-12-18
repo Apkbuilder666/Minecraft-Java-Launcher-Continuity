@@ -17,3 +17,4 @@
 /backups/
 /Cached-Downloads/
 .DS_Store
+node_modules/

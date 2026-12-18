@@ -32,6 +32,13 @@ pub struct WorldRequest {
     /// More `server.properties` settings (advanced: difficulty, …), set
     /// after the mode's.
     pub extra: Vec<(String, String)>,
+    /// The server that makes it: `None` for vanilla, else a modded one
+    /// (Fabric, Forge, NeoForge) and its loader version, so mods are active
+    /// while the world is made.
+    pub software: Option<(crate::ServerKind, Option<String>)>,
+    /// A community mode's files (mods, data packs), put in place before the
+    /// world's first start.
+    pub staged: Option<mclaunch_loaders::community::Staged>,
 }
 
 /// How long the server may take to make the world.
@@ -42,6 +49,8 @@ const START_TIMEOUT: Duration = Duration::from_secs(600);
 struct Seen {
     done: bool,
     setup: bool,
+    /// "There are N data pack(s) enabled: …"
+    packs_line: String,
     last: Vec<String>,
 }
 
@@ -78,8 +87,24 @@ pub async fn generate(
     let work = l.cache_dir("worldgen").join(format!("{}-{:x}", std::process::id(), nanos & 0xffff_ffff));
     safe.create_dir_all(&work)?;
     let result = async {
-        progress(Progress::stage(format!("Downloading the Minecraft {} server to make the world", req.mc)));
-        crate::vanilla_server_jar(l, &req.mc, &work.join("server.jar")).await?;
+        let launch = match &req.software {
+            None => {
+                progress(Progress::stage(format!("Downloading the Minecraft {} server to make the world", req.mc)));
+                crate::vanilla_server_jar(l, &req.mc, &work.join("server.jar")).await?;
+                LaunchSpec::Jar("server.jar".into())
+            }
+            Some((kind, loader_version)) => {
+                progress(Progress::stage(format!("Installing a {} {} server to make the world", kind.label(), req.mc)));
+                let cfg = ServerConfig {
+                    name: "world".into(),
+                    kind: *kind,
+                    mc_version: req.mc.clone(),
+                    loader_version: loader_version.clone(),
+                    ..Default::default()
+                };
+                crate::install_in(l, &cfg, &work, Some(java), progress).await?
+            }
+        };
         safe.write(&work.join("eula.txt"), b"# accepted in mclaunch before making the world\neula=true\n")?;
         let mut props = ServerProperties::with_defaults();
         props.set("level-name", &req.name);
@@ -94,6 +119,19 @@ pub async fn generate(
         }
         safe.write(&work.join("server.properties"), props.to_text().as_bytes())?;
         presets::write_datapack(&safe, &work.join(&req.name), req.mode, &req.release_time)?;
+        // the community mode's mods and data packs, active from the start
+        let mut packs: Vec<String> = Vec::new();
+        if let Some(st) = &req.staged {
+            mclaunch_loaders::community::apply(&safe, &work, &req.name, st)?;
+            packs = st
+                .files
+                .iter()
+                .filter_map(|f| match &f.dest {
+                    mclaunch_loaders::community::Dest::World(rel) => rel.rsplit('/').next().map(|n| format!("file/{n}")),
+                    _ => None,
+                })
+                .collect();
+        }
 
         progress(Progress::stage(format!("Making the {} world", req.mode.label())));
         let seen = Arc::new(Mutex::new(Seen::default()));
@@ -105,6 +143,9 @@ pub async fn generate(
                     let mut s = seen.lock().unwrap_or_else(|e| e.into_inner());
                     s.done |= line.contains("Done (");
                     s.setup |= line.contains("Test passed");
+                    if line.contains("data pack(s) enabled") {
+                        s.packs_line = line.clone();
+                    }
                     s.last.push(line.clone());
                     if s.last.len() > 20 {
                         s.last.remove(0);
@@ -116,8 +157,8 @@ pub async fn generate(
         };
         let cfg = ServerConfig {
             name: format!("{} world", req.mode.label()),
-            ram_mb: 1536,
-            launch: Some(LaunchSpec::Jar("server.jar".into())),
+            ram_mb: 2048,
+            launch: Some(launch),
             ..Default::default()
         };
         let (tx, rx) = mpsc::unbounded_channel::<String>();
@@ -163,6 +204,28 @@ pub async fn generate(
                 return Err(ServerError::Failed(format!(
                     "The {} data pack didn't set the world up:\n{}",
                     req.mode.label(),
+                    last(&seen)
+                )));
+            }
+        }
+        // a community data pack must really be on
+        if !packs.is_empty() {
+            let _ = tx.send("datapack list enabled".into());
+            for _ in 0..30 {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                if seen.lock().map(|s| !s.packs_line.is_empty()).unwrap_or(false) {
+                    break;
+                }
+            }
+            let enabled = seen
+                .lock()
+                .map(|s| s.packs_line.clone())
+                .unwrap_or_default();
+            if let Some(missing) = packs.iter().find(|p| !enabled.contains(p.as_str())) {
+                stop.notify_one();
+                let _ = server.await;
+                return Err(ServerError::Failed(format!(
+                    "Minecraft didn't turn on the data pack {missing}:\n{}",
                     last(&seen)
                 )));
             }

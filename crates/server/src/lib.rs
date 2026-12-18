@@ -297,7 +297,18 @@ pub async fn install(
     java: Option<&Path>,
     progress: &ProgressFn,
 ) -> Result<LaunchSpec> {
-    let dir = cfg.dir(l.paths());
+    install_in(l, cfg, &cfg.dir(l.paths()), java, progress).await
+}
+
+/// [`install`] into another folder (a scratch folder for making a world).
+pub async fn install_in(
+    l: &Loaders,
+    cfg: &ServerConfig,
+    dir: &Path,
+    java: Option<&Path>,
+    progress: &ProgressFn,
+) -> Result<LaunchSpec> {
+    let dir = dir.to_path_buf();
     l.safe().create_dir_all(&dir)?;
     let mc = cfg.mc_version.as_str();
     let spec = match cfg.kind {
