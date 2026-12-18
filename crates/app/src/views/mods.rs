@@ -295,6 +295,14 @@ impl McApp {
         let Some(target) = self.mods_ui.target.clone() else {
             return;
         };
+        // ModLoader instances: each file goes where it works (mods/, Jar
+        // mods, resources/, …), set up automatically
+        let ModsTarget::Instance(n) = &target;
+        if self.instances.iter().any(|i| &i.name == n && i.loader == LoaderKind::ModLoader) {
+            let n = n.clone();
+            self.setup_modloader_files(&n, files);
+            return;
+        }
         let svc = self.services().clone();
         let results = match &target {
             ModsTarget::Instance(n) => mods::import_local(&svc.safe, &svc.paths.instance_dir(n), &files),

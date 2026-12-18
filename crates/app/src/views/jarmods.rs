@@ -41,6 +41,9 @@ pub struct JarModsUi {
     pub confirm_remove: Option<String>,
     /// Where the section is on screen (files dropped on it go to jar mods).
     pub rect: Option<egui::Rect>,
+    /// What the last automatic setup did (shown until dismissed).
+    pub last_setup: Option<mclaunch_loaders::mlsetup::Report>,
+    pub setting_up: bool,
     /// Fingerprint of `jarmods/` and `mods/`, and when it was read.
     watch: Option<(u64, Instant)>,
 }
@@ -163,6 +166,42 @@ impl McApp {
         (modloader && archives && rect.contains(pos)).then(|| n.clone())
     }
 
+    /// Set up ModLoader mods automatically: each file goes where it works
+    /// (`mods/`, Jar mods in order, `resources/`, its config into the game
+    /// folder). `files: None` sorts what is already in `mods/`.
+    pub fn setup_modloader_files(&mut self, instance: &str, files: Vec<PathBuf>) {
+        self.run_modloader_setup(instance, Some(files));
+    }
+
+    fn run_modloader_setup(&mut self, instance: &str, files: Option<Vec<PathBuf>>) {
+        let svc = self.services().clone();
+        let dir = svc.paths.instance_dir(instance);
+        let name = instance.to_string();
+        self.mods_ui.jarmods.setting_up = true;
+        let b = self.backend.clone();
+        self.backend.spawn(async move {
+            let report = tokio::task::spawn_blocking(move || match files {
+                Some(f) => mclaunch_loaders::mlsetup::setup(&svc.safe, &dir, &f),
+                None => mclaunch_loaders::mlsetup::tidy(&svc.safe, &dir),
+            })
+            .await
+            .unwrap_or_default();
+            b.apply(move |app| {
+                app.mods_ui.jarmods.setting_up = false;
+                let (ok, bad) = (report.done.len(), report.errors.len());
+                let msg = match (ok, bad) {
+                    (0, 0) => "Nothing to set up: everything is where it works".to_string(),
+                    (n, 0) => format!("Set up {n} file(s)"),
+                    (n, e) => format!("Set up {n} file(s); {e} couldn't be"),
+                };
+                app.toast(if bad > 0 { ToastKind::Error } else { ToastKind::Success }, msg);
+                app.mods_ui.jarmods.last_setup = Some(report);
+                app.refresh_mods();
+                app.jarmods_changed(&name);
+            });
+        });
+    }
+
     pub fn import_jar_mods(&mut self, instance: &str, files: Vec<PathBuf>) {
         let svc = self.services().clone();
         for (name, res) in jarmods::import(&svc.safe, &svc.paths.instance_dir(instance), &files) {
@@ -235,6 +274,8 @@ impl McApp {
 enum Act {
     Add,
     Folder,
+    Sort,
+    DismissSetup,
     Move(usize, usize),
     Toggle(String, bool),
     AskRemove(String),
@@ -267,6 +308,15 @@ pub fn section(app: &mut McApp, ui: &mut Ui, instance: &str) {
                 if ui.button("📂 Open folder").clicked() {
                     acts.push(Act::Folder);
                 }
+                if st.setting_up {
+                    ui.spinner();
+                } else if ui
+                    .button("⚙ Sort automatically")
+                    .on_hover_text("Moves jar mods found in mods/ here (libraries first), and re-packs mods whose classes sit in a folder inside their zip")
+                    .clicked()
+                {
+                    acts.push(Act::Sort);
+                }
                 if ui
                     .button("+ Add jar mods…")
                     .on_hover_text("Zips or jars that replace Minecraft's own classes (ModLoaderMP, PlayerAPI, GuiAPI, AudioMod, the Aether, …)")
@@ -282,6 +332,33 @@ pub fn section(app: &mut McApp, ui: &mut Ui, instance: &str) {
         ));
         if hovering_files {
             ui.label(RichText::new("⬇ Drop here to add as jar mods").color(pal.accent).strong());
+        }
+        // What the last automatic setup did with each file.
+        if let Some(r) = &st.last_setup {
+            egui::Frame::new()
+                .fill(pal.panel_hi)
+                .corner_radius(egui::CornerRadius::same(6))
+                .inner_margin(egui::Margin::same(8))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("✔ Set up automatically").color(pal.accent).strong());
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.small_button("OK").clicked() {
+                                acts.push(Act::DismissSetup);
+                            }
+                        });
+                    });
+                    for (_, placed) in &r.done {
+                        for p in placed {
+                            ui.label(widgets::dim(format!("• {}", p.describe()), &pal));
+                        }
+                    }
+                    for (f, e) in &r.errors {
+                        ui.label(RichText::new(format!("✖ {f}: {e}")).color(pal.danger));
+                    }
+                });
+            ui.add_space(4.0);
         }
         // Jar mods sitting in mods/, where ModLoader can't load them.
         for f in &st.in_mods {
@@ -418,6 +495,8 @@ pub fn section(app: &mut McApp, ui: &mut Ui, instance: &str) {
     for a in acts {
         match a {
             Act::Add => app.pick_jar_mods(instance),
+            Act::Sort => app.run_modloader_setup(instance, None),
+            Act::DismissSetup => app.mods_ui.jarmods.last_setup = None,
             Act::Folder => {
                 let dir = jarmods::dir(&app.services().paths.instance_dir(instance));
                 let _ = app.services().safe.create_dir_all(&dir);

@@ -425,6 +425,43 @@ Modrinth: The Aether, Equivalent Exchange, ComputerCraft, Block Helper,
 Spawn Eggs, Mouse Tweaks, Agenta and others. ModLoader mods that come as
 `.zip` files are listed, switched on and off, imported and dropped like jars.
 
+### ModLoader mods: set up automatically
+
+On the Mods tab of a ModLoader instance, **+ Import from computer…** (or
+dropping files on the window) sets up each file where it works, the way the
+mods' own install instructions say:
+
+| The download | Goes to |
+|---|---|
+| a plain ModLoader mod (classes at the top of the zip) | `mods/` |
+| a mod whose classes sit in a folder inside the zip (`ComputerCraft/`) | `mods/`, re-packed with that folder's contents |
+| a jar mod (replaces Minecraft's own classes: ModLoaderMP, PlayerAPI, fixes, Better Than Wolves, the Aether, …) | **Jar mods**, from its `Jar/` or `MINECRAFT-JAR/` folder if it has one; source code and patches are left out |
+| a zip around the real mod zip (`mods/EquivalentExchange.zip`) | each inner zip, set up the same way |
+| a `resources/` folder (AudioMod sounds, textures) | the game's `resources/` folder |
+| a config file at the top of the download (`BTWConfig.txt`) | the game folder, where the mod reads it |
+
+New jar mods are put in order: libraries first (ModLoaderMP, PlayerAPI,
+GuiAPI, ShockAhPI, AudioMod, old Forge), then small fixes, then big content
+mods last, so they win when two change the same class. A report lists where
+each file went. **⚙ Sort automatically** (Jar mods section) does the same
+for what is already in `mods/`. Nothing is replaced: files are only added.
+
+**Block ID clashes are fixed when the game starts.** Two old mods that want
+the same block ID stop the game ("Slot 253 is already occupied by … when
+adding …"). mclaunch sees that in the game's output, closes the game, finds
+the config setting that holds the ID (in the game folder's `*.txt`, `*.cfg`
+or `*.properties` files, or `config/`), moves it to a free ID (the old file
+is kept as a `.bak`), remembers the ID as taken (`mclaunch-ids.json`) and
+starts the game again, up to 8 times. If neither mod lets its ID be changed,
+it says so: one of them has to be turned off.
+
+Tested with real files: ModLoader 1.2.5 with ModLoaderMP, Better Than
+Wolves, Grimoire of Gaia, Mine Little Pony, Stack 'Em, Colorful Spawning
+Sheep, Font Fixer and three small fixes, from Modrinth. Everything was set
+up automatically; Better Than Wolves and Grimoire of Gaia clashed on block
+IDs 253, 254 and 255, which mclaunch moved in `BTWConfig.txt`; then the game
+loaded every mod and made and opened a new world.
+
 ### Jar mods (experimental)
 
 Many ModLoader-era mods and libraries (ModLoaderMP, PlayerAPI, GuiAPI,
@@ -840,6 +877,7 @@ cargo test -p mclaunch-loaders --test mldeps_it -- --ignored   # ModLoader depen
 (cd crates/server/tests/bot && npm install)   # the test player for the AOneBlock test (Node.js)
 MCLAUNCH_IT_JAVA25=/path/to/java25 MCLAUNCH_IT_BOT=crates/server/tests/bot cargo test -p mclaunch-server --test gamemodes_it -- --ignored --nocapture --test-threads=1   # game modes on real servers (Void; AOneBlock on Paper with a test player; OneBlock data pack; Skyblock mod on Fabric)
 cargo test -p mclaunch-loaders --test community_it -- --ignored --nocapture   # community modes: what is found and ranked for each target
+MCLAUNCH_IT_MODS=/folder/of/modloader-mods MCLAUNCH_IT_INSTANCE=/root/instances/Name cargo test -p mclaunch-loaders --test mlsetup_it -- --ignored --nocapture   # ModLoader auto-setup on real files
 cargo test -p mclaunch -- --ignored --nocapture live_new_instance_world   # a new instance with a Void world
 MCLAUNCH_IT_MODLOADER_DIR=/path/with/ModLoader-zips cargo test -p mclaunch-loaders --test jarmods_it -- --ignored --nocapture   # jar mods merged on real Minecraft, then Verify
 cargo test -p mclaunch -- --ignored --nocapture live_server_performance   # real Paper server: TPS, memory, players

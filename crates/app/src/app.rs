@@ -193,6 +193,8 @@ pub struct McApp {
     pub version_java: HashMap<String, u32>,
     pub version_java_missing: HashSet<String>,
     pub game: Option<RunningGame>,
+    /// Block ID clash fixes tried in a row, per instance.
+    pub id_fix_attempts: std::collections::HashMap<String, u32>,
     /// Instance currently being prepared for launch.
     pub launching: Option<String>,
     pub game_log: VecDeque<LogLine>,
@@ -291,6 +293,7 @@ impl McApp {
             version_java: HashMap::new(),
             version_java_missing: HashSet::new(),
             game: None,
+            id_fix_attempts: Default::default(),
             launching: None,
             game_log: VecDeque::new(),
             log_ui: Default::default(),

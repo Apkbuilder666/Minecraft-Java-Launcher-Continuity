@@ -871,3 +871,68 @@ fn community_mode_picker_shows_the_chosen_pack() {
     // the plain modes aren't picked while a community mode is
     assert!(labels.iter().any(|l| l == "Community modes"));
 }
+
+#[test]
+fn modloader_mods_are_set_up_automatically() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = Harness::new(dir.path(), &["Old"]);
+    h.app.instances[0].loader = mclaunch_core::LoaderKind::ModLoader;
+    h.app.instances[0].version_id = "1.2.5-ModLoader".into();
+    h.app.instances[0].mc_version = "1.2.5".into();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let inst = root.join("instances/Old");
+    let src = root.join("downloads");
+    let class = |n: &str| {
+        let mut out = vec![0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 50, 0, 3, 1];
+        out.extend((n.len() as u16).to_be_bytes());
+        out.extend(n.as_bytes());
+        out.extend([7, 0, 1]);
+        out
+    };
+    zip_file(&src.join("Gaia.zip"), &[("mod_Gaia.class", &class("mod_Gaia"))]);
+    zip_file(&src.join("ModLoaderMP.zip"), &[("BaseModMp.class", &class("BaseModMp")), ("adl.class", &class("adl"))]);
+    zip_file(&src.join("BTW.zip"), &[("BTWConfig.txt", b"fcCrucibleID=253\n"), ("MINECRAFT-JAR/mod_FCBetterThanWolves.class", &class("mod_FCBetterThanWolves")), ("MINECRAFT-JAR/abc.class", &class("abc"))]);
+    h.click("🔌  Mods", 0);
+    h.run_until(|app| app.mods_ui.loaded_for.is_some() && !app.mods_ui.loading);
+    // "+ Import from computer…" (or a drop) on a ModLoader instance
+    h.app.import_mod_jars(vec![src.join("Gaia.zip"), src.join("ModLoaderMP.zip"), src.join("BTW.zip")]);
+    h.run_until(|app| app.mods_ui.jarmods.last_setup.is_some());
+    h.step(Vec::new());
+    h.step(Vec::new());
+    assert!(inst.join("mods/Gaia.zip").is_file());
+    assert!(inst.join("BTWConfig.txt").is_file());
+    let order: Vec<String> = mclaunch_loaders::jarmods::list(&inst).into_iter().map(|m| m.name).collect();
+    assert_eq!(order, ["ModLoaderMP.zip", "BTW.zip"], "the library first");
+    let labels = h.labels();
+    assert!(labels.iter().any(|l| l == "✔ Set up automatically"), "{labels:?}");
+    assert!(labels.iter().any(|l| l == "• ModLoaderMP.zip → Jar mods (a library: merged first)"), "{labels:?}");
+    assert!(labels.iter().any(|l| l == "• Gaia.zip → mods/"));
+    assert!(labels.iter().any(|l| l.starts_with("• BTWConfig.txt → the game folder")));
+}
+
+#[test]
+fn a_block_id_clash_closes_the_game_to_fix_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = Harness::new(dir.path(), &["Old"]);
+    let kill = std::sync::Arc::new(tokio::sync::Notify::new());
+    h.app.game = Some(crate::game::RunningGame {
+        instance: "Old".into(),
+        version: "1.2.5-ModLoader".into(),
+        kill: kill.clone(),
+        started: std::time::Instant::now(),
+        pid: None,
+        modloader: true,
+        id_clash: None,
+    });
+    h.app.push_log(mclaunch_launch::LogLine::plain(
+        "Caused by: java.lang.IllegalArgumentException: Slot 253 is already occupied by FCBlockCrucible@277b6cae when adding BlockPhilosiumPalladiumOre@6ee3e2fa",
+        true,
+    ));
+    let clash = h.app.game.as_ref().unwrap().id_clash.clone().expect("seen");
+    assert_eq!((clash.id, clash.occupant.as_str()), (253, "FCBlockCrucible"));
+    assert!(h.app.game_log.iter().any(|l| l.text.starts_with("Block ID clash: FCBlockCrucible and BlockPhilosiumPalladiumOre both want ID 253")));
+    // the game was asked to close (a waiting notified() returns at once)
+    let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+    let closed = rt.block_on(async { tokio::time::timeout(std::time::Duration::from_millis(200), kill.notified()).await.is_ok() });
+    assert!(closed);
+}

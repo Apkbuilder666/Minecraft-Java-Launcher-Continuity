@@ -23,6 +23,10 @@ pub struct RunningGame {
     pub kill: Arc<Notify>,
     pub started: Instant,
     pub pid: Option<u32>,
+    /// A ModLoader-era game: watch for block ID clashes.
+    pub modloader: bool,
+    /// A block ID clash seen in the log (the game is closed to fix it).
+    pub id_clash: Option<mclaunch_loaders::idfix::Clash>,
 }
 
 #[derive(Debug, Clone)]
@@ -186,6 +190,23 @@ impl McApp {
     }
 
     pub fn push_log(&mut self, line: LogLine) {
+        // two old mods wanting the same block ID: close the game, move one
+        // to a free ID in its config and start again (see on_game_exit)
+        let clash = self
+            .game
+            .as_ref()
+            .filter(|g| g.modloader && g.id_clash.is_none())
+            .and_then(|_| mclaunch_loaders::idfix::parse_clash(&line.text));
+        if let Some(c) = clash {
+            if let Some(g) = &mut self.game {
+                g.id_clash = Some(c.clone());
+            }
+            self.game_log.push_back(LogLine::launcher(format!(
+                "Block ID clash: {} and {} both want ID {}. Closing the game to fix it.",
+                c.occupant, c.adder, c.id
+            )));
+            self.stop_game();
+        }
         if self.game_log.len() >= MAX_LOG_LINES {
             self.game_log.pop_front();
         }
@@ -420,6 +441,8 @@ impl McApp {
                     kill: kill.clone(),
                     started: Instant::now(),
                     pid: None,
+                    modloader: inst.loader == mclaunch_core::LoaderKind::ModLoader,
+                    id_clash: None,
                 };
                 let version = inst.version_id.clone();
                 let counted = name.clone();
@@ -446,6 +469,36 @@ impl McApp {
             });
     }
 
+    /// Move a clashing block ID to a free one in the mod's config and start
+    /// the game again (a few times at most).
+    fn fix_id_clash(&mut self, name: &str, clash: mclaunch_loaders::idfix::Clash) {
+        const MAX: u32 = 8;
+        let n = self.id_fix_attempts.entry(name.to_string()).or_insert(0);
+        *n += 1;
+        if *n > MAX {
+            self.id_fix_attempts.remove(name);
+            let msg = format!("Gave up fixing block ID clashes after {MAX} tries. Turn off one of the mods that clash.");
+            self.push_log(LogLine::launcher(msg.clone()));
+            self.toast(ToastKind::Error, msg);
+            return;
+        }
+        let svc = self.services().clone();
+        let dir = svc.paths.instance_dir(name);
+        match mclaunch_loaders::idfix::fix(&svc.safe, &dir, &clash) {
+            Ok(change) => {
+                let msg = format!("Fixed a block ID clash: {}. Starting again.", change.describe());
+                self.push_log(LogLine::launcher(msg.clone()));
+                self.toast(ToastKind::Success, msg);
+                self.launch_instance_with(name, false);
+            }
+            Err(e) => {
+                self.id_fix_attempts.remove(name);
+                self.push_log(LogLine::launcher(e.clone()));
+                self.toast(ToastKind::Error, e);
+            }
+        }
+    }
+
     pub fn stop_game(&mut self) {
         if let Some(g) = &self.game {
             g.kill.notify_one();
@@ -453,7 +506,12 @@ impl McApp {
     }
 
     fn on_game_exit(&mut self, name: &str, res: mclaunch_launch::Result<ExitInfo>) {
-        self.game = None;
+        let clash = self.game.take().and_then(|g| g.id_clash);
+        if let Some(c) = clash {
+            self.fix_id_clash(name, c);
+            return;
+        }
+        self.id_fix_attempts.remove(name);
         self.refresh_shader_status(name);
         let exit = match res {
             Ok(e) => e,

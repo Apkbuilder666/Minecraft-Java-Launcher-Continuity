@@ -143,7 +143,7 @@ pub fn import(safe: &SafePath, instance_dir: &Path, files: &[PathBuf]) -> Vec<(S
     out
 }
 
-fn add_file(safe: &SafePath, instance_dir: &Path, src: &Path, name: &str) -> std::result::Result<(), String> {
+pub(crate) fn add_file(safe: &SafePath, instance_dir: &Path, src: &Path, name: &str) -> std::result::Result<(), String> {
     let taken = list(instance_dir).iter().any(|m| m.name.eq_ignore_ascii_case(name));
     if taken {
         return Err("a jar mod with this name is already in the list".into());
@@ -237,8 +237,17 @@ pub struct Inspected {
     pub made_for: BTreeSet<String>,
 }
 
-fn skip_entry(rel: &str) -> bool {
-    rel.is_empty() || rel.ends_with('/') || rel.starts_with("META-INF/") || rel.split('/').any(|p| p == "..")
+pub(crate) fn skip_entry(rel: &str) -> bool {
+    if rel.is_empty() || rel.ends_with('/') || rel.starts_with("META-INF/") || rel.split('/').any(|p| p == "..") {
+        return true;
+    }
+    // source code and patches some downloads carry next to the classes
+    let lower = rel.to_ascii_lowercase();
+    if [".java", ".patch", ".diff"].iter().any(|e| lower.ends_with(e)) {
+        return true;
+    }
+    let top = lower.split('/').next().unwrap_or_default();
+    rel.contains('/') && (matches!(top, "src" | "source" | "sources") || top.starts_with("patches") || top.ends_with("-src") || top.ends_with("_src"))
 }
 
 /// Read a jar mod's file list and readme (blocking).
